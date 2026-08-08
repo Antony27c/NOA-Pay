@@ -7,16 +7,15 @@
  * see `stellar:pubnet` in the output below — and the partner key is a live
  * credential. That's why this script stops at quoting: the next call,
  * `POST /transaction`, mints a real PIX charge (onramp) or a real deposit
- * address expecting real Circle USDC (offramp). See
- * examples/mercadopago/demo-ui.tsx for the full flow behind a UI that warns
- * about exactly that before it takes anyone's money.
+ * address expecting real Circle USDC (offramp). Warn the user about exactly
+ * that before taking anyone's money.
  *
  * Run:  npx tsx examples/abroad/quickstart.ts
  * Env:  ABROAD_API_KEY in .env (or .env.test — same key, there is only one)
  */
 
 import "dotenv/config";
-import { AbroadProvider, NoaRamp, CoinGeckoOracle, FiatCurrency, AbroadQuoteError } from "../../src/index";
+import { AbroadProvider, FiatCurrency, AbroadQuoteError } from "../../src/index";
 import { isMainModule } from "../helpers/isMain";
 
 export async function runAbroadQuickstart() {
@@ -48,25 +47,23 @@ export async function runAbroadQuickstart() {
     }
   }
 
-  // 3. Pricing through the engine. `provider: "abroad"` is what makes
-  //    NoaRamp use Abroad's own quote instead of the CoinGecko oracle —
-  //    note `source: "provider"` and the real `fee` in the output.
-  const ramp = new NoaRamp({ providers: [abroad], oracle: new CoinGeckoOracle({ apiKey: process.env.COINGECKO_API_KEY }) });
+  // 3. Abroad's own pricing. It quotes every order itself — there is no
+  //    oracle or spread anywhere in this library — so `fee` and `quoteId`
+  //    below are the real numbers the buyer would be charged.
+  const buy = await abroad.getQuote({ direction: "onramp", currency: FiatCurrency.BRL, asset: "USDC", amount: 100 });
+  console.log(`\nBuy  100 BRL → ${buy.cryptoAmount} USDC  (fee ${buy.fee?.amount} ${buy.fee?.currency}, quote ${buy.quoteId})`);
 
-  const buy = await ramp.quote({ direction: "onramp", provider: abroad.name, currency: FiatCurrency.BRL, amount: 100 });
-  console.log(`\nBuy  100 BRL → ${buy.cryptoAmount} USDC  (fee ${buy.fee?.amount} ${buy.fee?.currency}, ${buy.source}, quote ${buy.providerQuoteId})`);
-
-  const sell = await ramp.quote({ direction: "offramp", provider: abroad.name, currency: FiatCurrency.BRL, cryptoAmount: 20 });
+  const sell = await abroad.getQuote({ direction: "offramp", currency: FiatCurrency.BRL, asset: "USDC", cryptoAmount: 20 });
   console.log(`Sell 20 USDC → ${sell.fiatAmount} BRL  (fee ${sell.fee?.amount} ${sell.fee?.currency})`);
 
-  const sellCop = await ramp.quote({ direction: "offramp", provider: abroad.name, currency: FiatCurrency.COP, cryptoAmount: 20 });
+  const sellCop = await abroad.getQuote({ direction: "offramp", currency: FiatCurrency.COP, asset: "USDC", cryptoAmount: 20 });
   console.log(`Sell 20 USDC → ${sellCop.fiatAmount} COP  (fee ${sellCop.fee?.amount} ${sellCop.fee?.currency})`);
 
   // 4. Refusals are ordinary answers, not crashes: an amount outside the
   //    corridor comes back as a typed error carrying Abroad's own code, so a
   //    UI can say "below the minimum" instead of "something went wrong".
   try {
-    await ramp.quote({ direction: "onramp", provider: abroad.name, currency: FiatCurrency.BRL, amount: 1 });
+    await abroad.getQuote({ direction: "onramp", currency: FiatCurrency.BRL, asset: "USDC", amount: 1 });
   } catch (error) {
     if (error instanceof AbroadQuoteError) console.log(`\nBelow-minimum quote → ${error.code}: ${error.message}`);
     else throw error;

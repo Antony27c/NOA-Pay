@@ -1,38 +1,29 @@
 /** Tests for MemoryStore, HMAC helpers and engine → outgoing webhook wiring. */
 
 import { describe, expect, it } from "vitest";
-import { NoaRamp } from "@/core/NoaRamp";
+import { NoaPay } from "@/core/NoaPay";
 import { MemoryStore } from "@/core/MemoryStore";
 import { hmacSha256Hex, timingSafeEqualStr } from "@/core/signature";
-import type { PaymentProvider, RampOrderData } from "@/core/types";
+import type { PaymentData, PaymentProvider } from "@/core/types";
 import { verifyNoaSignature } from "@/webhooks/WebhookEmitter";
 import { createMockFetch } from "./helpers/mockFetch";
 
-const sampleOrder = (id: string, extra: Partial<RampOrderData> = {}): RampOrderData => ({
+const samplePayment = (id: string, extra: Partial<PaymentData> = {}): PaymentData => ({
   id,
-  direction: "onramp",
-  status: "created",
+  status: "pending",
   provider: "fake",
-  quote: {
-    asset: "USDC",
-    currency: "ARS",
-    rate: 1000,
-    spread: 0.02,
-    effectiveRate: 1020,
-    fiatAmount: 10200,
-    cryptoAmount: 10,
-    quotedAt: Date.now(),
-  },
+  amount: 10200,
+  currency: "ARS",
   createdAt: Date.now(),
   updatedAt: Date.now(),
   ...extra,
 });
 
 describe("MemoryStore", () => {
-  it("saves, gets, updates and lists orders", async () => {
+  it("saves, gets, updates and lists payments", async () => {
     const store = new MemoryStore();
-    await store.save(sampleOrder("a"));
-    await store.save(sampleOrder("b"));
+    await store.save(samplePayment("a"));
+    await store.save(samplePayment("b"));
 
     expect((await store.get("a"))?.id).toBe("a");
     expect(await store.get("missing")).toBeNull();
@@ -44,12 +35,10 @@ describe("MemoryStore", () => {
     expect(await store.update("missing", { status: "paid" })).toBeNull();
   });
 
-  it("finds orders by provider charge id", async () => {
+  it("finds payments by provider charge id", async () => {
     const store = new MemoryStore();
-    await store.save(sampleOrder("a", { chargeId: "pay-9" }));
-    await store.save(
-      sampleOrder("b", { charge: { id: "pref-7", method: "link", link: "https://x" } }),
-    );
+    await store.save(samplePayment("a", { chargeId: "pay-9" }));
+    await store.save(samplePayment("b", { charge: { id: "pref-7", method: "link", link: "https://x" } }));
 
     expect((await store.findByChargeId("fake", "pay-9"))?.id).toBe("a");
     expect((await store.findByChargeId("fake", "pref-7"))?.id).toBe("b");
@@ -59,10 +48,10 @@ describe("MemoryStore", () => {
 
   it("returns copies, not live references", async () => {
     const store = new MemoryStore();
-    await store.save(sampleOrder("a"));
+    await store.save(samplePayment("a"));
     const copy = (await store.get("a"))!;
     copy.status = "failed";
-    expect((await store.get("a"))!.status).toBe("created");
+    expect((await store.get("a"))!.status).toBe("pending");
   });
 });
 
@@ -81,54 +70,39 @@ describe("signature helpers", () => {
   });
 });
 
-describe("NoaRamp outgoing webhooks", () => {
-  it("broadcasts signed order events to configured endpoints", async () => {
-    const { fetchImpl, requests } = createMockFetch([
-      { route: "POST /hooks/noa", response: {} },
-    ]);
+describe("NoaPay outgoing webhooks", () => {
+  it("broadcasts signed payment and access events to configured endpoints", async () => {
+    const { fetchImpl, requests } = createMockFetch([{ route: "POST /hooks/noa", response: {} }]);
 
     const provider: PaymentProvider = {
       name: "fake",
       regions: ["AR"],
       currencies: ["ARS"],
       createCharge: async () => ({ id: "c1", method: "link", link: "https://pay" }),
-      getCharge: async () => ({
-        id: "c1",
-        status: "approved",
-        amount: 10200,
-        currency: "ARS",
-        reference: "",
-      }),
+      getCharge: async () => ({ id: "c1", status: "approved", amount: 10200, currency: "ARS", reference: "" }),
       verifyWebhook: async () => true,
       parseWebhook: async () => ({ chargeId: "c1", kind: "payment" }),
     };
 
-    const ramp = new NoaRamp({
+    const pay = new NoaPay({
       providers: [provider],
-      oracle: { getRate: async () => 1000 },
-      settlement: async () => ({ txId: "tx" }),
       webhooks: {
         endpoints: [{ url: "https://app.example/hooks/noa", secret: "hook-secret" }],
         fetch: fetchImpl,
       },
     });
 
-    const order = await ramp.onramp({
+    const payment = await pay.createPayment({
       provider: "fake",
       amount: 10200,
       currency: "ARS",
-      spread: 0.02,
-      wallet: "W",
+      subject: "u1",
+      resource: "article-42",
     });
-    await ramp.handleWebhook("fake", { body: "{}", headers: {} });
+    await pay.handleWebhook("fake", { body: "{}", headers: {} });
 
     const types = requests.map((request) => (request.body as { type: string }).type);
-    expect(types).toEqual([
-      "order.created",
-      "payment.approved",
-      "settlement.released",
-      "order.completed",
-    ]);
+    expect(types).toEqual(["payment.created", "payment.paid", "access.granted"]);
 
     // Every delivery is verifiable with the shared secret.
     for (const request of requests) {
@@ -140,8 +114,8 @@ describe("NoaRamp outgoing webhooks", () => {
       expect(ok).toBe(true);
     }
 
-    const data = requests[3]!.body as { data: RampOrderData };
-    expect(data.data.id).toBe(order.id);
-    expect(data.data.status).toBe("completed");
+    const paid = requests[1]!.body as { data: PaymentData };
+    expect(paid.data.id).toBe(payment.id);
+    expect(paid.data.status).toBe("paid");
   });
 });

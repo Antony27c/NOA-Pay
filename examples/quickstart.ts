@@ -1,12 +1,12 @@
 /**
- * Quickstart: sell USDC via Mercado Pago with an automatic release.
+ * Quickstart: put an article behind a Mercado Pago paywall.
  *
  * Run with: npx tsx examples/quickstart.ts
  * Env vars: MP_AR_ACCESS_TOKEN and/or MP_BR_ACCESS_TOKEN in .env
  *           MP_AR_WEBHOOK_SECRET / MP_BR_WEBHOOK_SECRET (optional, verifies the x-signature header)
  */
 
-import { NoaRamp, CoinGeckoOracle, MercadoPagoProvider, FiatCurrency, Asset } from "../src/index";
+import { NoaPay, MercadoPagoProvider, FiatCurrency } from "../src/index";
 import { randomArsAmount, randomBrlAmount } from "./helpers/random";
 import { printQr } from "./helpers/qr";
 
@@ -20,7 +20,7 @@ if (!accessToken) {
 const currency = arToken ? FiatCurrency.ARS : FiatCurrency.BRL;
 const webhookSecret = arToken ? process.env.MP_AR_WEBHOOK_SECRET : process.env.MP_BR_WEBHOOK_SECRET;
 
-const ramp = new NoaRamp({
+const pay = new NoaPay({
   providers: [
     new MercadoPagoProvider({
       accessToken,
@@ -30,35 +30,37 @@ const ramp = new NoaRamp({
       sandbox: true,
     }),
   ],
-  oracle: new CoinGeckoOracle({ apiKey: process.env.COINGECKO_API_KEY }), // key optional
-  // Replace with your real transfer (custodial API, signer, exchange...).
-  settlement: async ({ wallet, amount, asset }) => {
-    console.log(`→ releasing ${amount} ${asset} to ${wallet}`);
-    return { txId: "simulated-tx" };
-  },
+  // Every payment unlocks its resource for 30 days unless it says otherwise.
+  defaults: { accessDuration: 30 * 24 * 60 * 60 * 1000 },
 });
 
+const USER = "user-1";
+const ARTICLE = "article-42";
+
 async function main() {
-  // Build the payment: the CoinGecko rate + your spread are locked here.
-  const order = await ramp.onramp({
+  // Nobody has access until they've paid for it.
+  console.log("access before:", await pay.hasAccess(USER, ARTICLE));
+
+  const payment = await pay.createPayment({
     provider: "mercadopago",
     amount: currency === FiatCurrency.ARS ? randomArsAmount() : randomBrlAmount(),
     currency,
-    asset: Asset.USDC,
-    spread: 0.02, // 2% margin
-    wallet: "USER_WALLET_ADDRESS",
+    subject: USER,
+    resource: ARTICLE,
     method: "link",
-    description: "Buy USDC",
+    description: "Unlock: The Full Story",
   });
 
-  console.log("Pay here:   ", order.charge?.link);
-  console.log("Rate:       ", order.quote.rate, "→ effective", order.quote.effectiveRate);
-  console.log("USDC to send:", order.quote.cryptoAmount);
-  await printQr(order.charge?.qr ?? order.charge?.link, "Payment link QR");
+  console.log("Pay here:  ", payment.charge?.link);
+  console.log("Payment id:", payment.id, `(${payment.status})`);
+  await printQr(payment.charge?.qr ?? payment.charge?.link, "Payment link QR");
 
-  // From here on, everything is automatic: when Mercado Pago notifies the
-  // payment (see examples/mercadopago/webhook-server.ts), the engine verifies
-  // it, checks the amount, and calls `settlement` to release the USDC.
+  // From here on it's automatic: when Mercado Pago notifies the payment (see
+  // examples/mercadopago/webhook-server.ts), the engine verifies the
+  // signature, re-reads the payment from the API, checks the amount, and
+  // unlocks ARTICLE for USER. Your route guard is then just:
+  //
+  //   if (!(await pay.hasAccess(userId, articleId))) return res.status(402).send(...)
 }
 
 main().catch(console.error);

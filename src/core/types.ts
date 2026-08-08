@@ -1,32 +1,27 @@
 /**
- * Core types for the provider-agnostic ramp engine.
+ * Core types for the provider-agnostic paywall engine.
  *
- * Everything here is regional/provider neutral: a `PaymentProvider` turns
- * fiat charges into QR codes / payment links / deposits for one or more
- * countries, a `RateOracle` prices crypto in fiat, and a `SettlementAdapter`
- * moves the crypto leg (e.g. releases USDC after an approved payment).
+ * The model is deliberately small: a `PaymentProvider` turns an amount of
+ * fiat into something the user can pay (a QR, a payment link, deposit
+ * instructions) and reports back when it's been paid; the engine records the
+ * `Payment` and, once it's paid, unlocks whatever the payment was for.
+ *
+ * CRYPTO RAILS. Three of the bundled providers (Etherfuse, Koywe, Abroad)
+ * are crypto ramps, not payment processors: their charge is inseparable from
+ * a crypto purchase, so they need a quote and a destination wallet to build
+ * one at all, and the money reaches that wallet rather than a merchant
+ * account. Everything under "Crypto-rail extensions" below exists only for
+ * them — a plain payment processor (Mercado Pago, or your own via
+ * `CustomProvider`) implements none of it. See `CreatePaymentParams.crypto`.
  */
-
-/** Direction of a ramp order. */
-export type RampDirection = "onramp" | "offramp";
-
-/** Lifecycle of a ramp order. */
-export type RampOrderStatus =
-  | "created" // payment built, waiting for the user to pay / send crypto
-  | "paid" // fiat payment approved (onramp) or crypto received (offramp)
-  | "settling" // settlement in progress (crypto release / fiat payout)
-  | "completed" // both legs done
-  | "failed"
-  | "expired"
-  | "canceled";
 
 /** ISO 4217 fiat currency code (upper case), e.g. "ARS", "BRL", "MXN". */
 export type FiatCurrencyCode = string;
 
-/** Crypto asset symbol, e.g. "USDC". */
+/** Crypto asset symbol, e.g. "USDC". Crypto rails only. */
 export type CryptoAssetCode = string;
 
-/** How the user pays a fiat charge. */
+/** How the user pays a charge. */
 export type PaymentMethod =
   | "qr" // scannable QR (EMV / provider-specific)
   | "link" // hosted checkout / payment link
@@ -34,107 +29,87 @@ export type PaymentMethod =
   | "auto"; // let the provider pick the best method for the region
 
 // ---------------------------------------------------------------------------
-// Quotes
+// Payments
 // ---------------------------------------------------------------------------
 
-/** Snapshot of the crypto/fiat conversion applied to an order. */
-export interface QuoteBreakdown {
-  /** Crypto asset being bought (onramp) or sold (offramp). */
-  asset: CryptoAssetCode;
-  /** Fiat currency of the payment leg. */
-  currency: FiatCurrencyCode;
-  /**
-   * Mid-market rate: fiat units per 1 crypto unit. From the oracle for an
-   * oracle-priced quote; for a provider-priced one (see {@link source}) the
-   * provider rarely publishes a separate mid, so this is the same as
-   * {@link effectiveRate} — the fee is carried in {@link fee} instead.
-   */
-  rate: number;
-  /** Spread applied on top of the mid rate (0.02 = 2%). Always 0 for a provider-priced quote — the provider's own fee replaces it. */
-  spread: number;
-  /**
-   * Rate actually applied after spread. Onramp: `rate * (1 + spread)`
-   * (the user pays more fiat per crypto). Offramp: `rate * (1 - spread)`.
-   */
-  effectiveRate: number;
-  /** Fiat amount of the order. */
-  fiatAmount: number;
-  /** Crypto amount of the order. */
-  cryptoAmount: number;
-  /** When the quote was taken (ms since epoch). */
-  quotedAt: number;
-  /**
-   * Who priced this. `"oracle"` — the engine's {@link RateOracle} plus your
-   * spread, identical whichever provider ends up collecting. `"provider"` —
-   * the provider's own binding quote (see {@link PaymentProvider.getQuote}),
-   * which is the real price for that rail and can differ substantially
-   * between providers in the same corridor. Absent on quotes taken before
-   * this field existed; treat that as `"oracle"`.
-   */
-  source?: "oracle" | "provider";
-  /** Provider that priced it, when `source` is `"provider"`. */
-  provider?: string;
-  /**
-   * The provider's own id for this quote. Providers that price their own
-   * orders generally require it back when the charge is created, so the
-   * price the user was shown is the price they get — the engine passes it
-   * through on {@link CreateChargeRequest.quote}.
-   */
-  providerQuoteId?: string;
-  /** The provider's stated fee for this quote, when it publishes one. */
-  fee?: QuoteFee;
-  /** When the provider's quote stops being honoured (ms since epoch). */
-  expiresAt?: number;
-}
+/**
+ * Lifecycle of a payment. Terminal states are everything except `pending`;
+ * `paid` is the only one that unlocks access.
+ */
+export type PaymentStatus =
+  | "pending" // charge built, waiting for the user to pay
+  | "paid" // provider confirmed the money arrived
+  | "failed" // rejected by the provider, or the paid amount didn't match
+  | "expired" // the charge lapsed before it was paid
+  | "canceled"
+  | "refunded";
 
-/** A provider's own stated fee on a quote. */
-export interface QuoteFee {
-  /** Fee amount, in {@link currency}. */
+/** Terminal payment states — a payment in one of these will not change again on its own. */
+export const TERMINAL_PAYMENT_STATUSES: readonly PaymentStatus[] = [
+  "paid",
+  "failed",
+  "expired",
+  "canceled",
+  "refunded",
+];
+
+/** Persisted representation of one payment. */
+export interface PaymentData {
+  /** Engine-generated id. Also sent to the provider as the charge reference, so webhooks can be traced back here. */
+  id: string;
+  status: PaymentStatus;
+  /** Name of the provider that built the charge. */
+  provider: string;
+  /** Fiat amount to collect. */
   amount: number;
-  /** Currency the fee is expressed in — often the crypto asset, not the fiat. */
-  currency: string;
-  /** How the provider computes it, when it says. */
-  type?: "combined" | "fixed" | "none" | "percentage" | string;
-}
-
-// ---------------------------------------------------------------------------
-// Provider contracts
-// ---------------------------------------------------------------------------
-
-/** What the engine asks a provider to price. */
-export interface ProviderQuoteRequest {
-  direction: RampDirection;
-  /** Fiat currency of the payment leg. */
+  /** Fiat currency, upper case. */
   currency: FiatCurrencyCode;
-  /** Crypto asset being bought (onramp) or sold (offramp). */
-  asset: CryptoAssetCode;
-  /** Fiat amount to price from — set this or `cryptoAmount`. */
-  amount?: number;
-  /** Crypto amount to price from — set this or `amount`. */
-  cryptoAmount?: number;
-  /** Preferred payment method, when the provider prices per rail. */
-  method?: PaymentMethod;
-  /** Free-form provider-specific options passed through untouched. */
-  providerOptions?: Record<string, unknown>;
+  /** The charge the provider built (QR / link / deposit instructions). */
+  charge?: Charge;
+  /** Provider-side payment id, once known (charge id, or the id a webhook carried). */
+  chargeId?: string;
+  /**
+   * Who is paying — your own user id. Required to unlock anything: access is
+   * granted to a subject, so a payment without one is collected but unlocks
+   * nothing.
+   */
+  subject?: string;
+  /** What this payment unlocks — your own resource id (article, tier, course...). */
+  resource?: string;
+  /** How long access lasts once paid, in ms. Absent means it never expires. */
+  accessDuration?: number;
+  /** Id of the entitlement created when this payment was paid, if any. */
+  entitlementId?: string;
+  /** When the provider confirmed payment (ms since epoch). */
+  paidAt?: number;
+  /** Arbitrary caller metadata, stored untouched. */
+  metadata?: Record<string, unknown>;
+  /**
+   * The crypto quote frozen for this payment — crypto rails only, absent for
+   * a payment processor. See the note at the top of this file.
+   */
+  quote?: QuoteBreakdown;
+  /** Destination wallet for crypto rails. Absent for a payment processor. */
+  destinationAddress?: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
-/** A provider's own binding price for one conversion. */
-export interface ProviderQuote {
-  /** Fiat the user pays (onramp) or receives (offramp). */
-  fiatAmount: number;
-  /** Crypto the user receives (onramp) or sends (offramp). */
-  cryptoAmount: number;
-  /** The provider's id for this quote, to be echoed back when the order is created. */
-  quoteId?: string;
-  /** The provider's stated fee, when it publishes one. */
-  fee?: QuoteFee;
-  /** When the quote stops being honoured (ms since epoch). */
-  expiresAt?: number;
-  /** Raw provider response, untouched. */
-  raw?: unknown;
+/** Pluggable payment persistence. The default is an in-memory Map (dev only). */
+export interface PaymentStore {
+  save(payment: PaymentData): Promise<void>;
+  get(id: string): Promise<PaymentData | null>;
+  /** Find by provider charge id — webhooks sometimes only carry the provider's own id. */
+  findByChargeId(provider: string, chargeId: string): Promise<PaymentData | null>;
+  update(id: string, patch: Partial<PaymentData>): Promise<PaymentData | null>;
+  list(): Promise<PaymentData[]>;
 }
 
-/** Request the engine sends to a provider to build a fiat charge. */
+// ---------------------------------------------------------------------------
+// Provider contract
+// ---------------------------------------------------------------------------
+
+/** Request the engine sends to a provider to build a charge. */
 export interface CreateChargeRequest {
   /** Fiat amount to collect. */
   amount: number;
@@ -142,7 +117,7 @@ export interface CreateChargeRequest {
   currency: FiatCurrencyCode;
   /** Preferred payment method. Providers may fall back when unsupported. */
   method: PaymentMethod;
-  /** Opaque reference the provider must echo back in webhooks (the order id). */
+  /** Opaque reference the provider must echo back in webhooks (the payment id). */
   reference: string;
   /** Human description shown at checkout. */
   description?: string;
@@ -150,21 +125,23 @@ export interface CreateChargeRequest {
   payer?: { email?: string; name?: string; document?: string };
   /** Charge expiration in minutes, when the provider supports it. */
   expiresInMinutes?: number;
+  /** Free-form provider-specific options passed through untouched. */
+  providerOptions?: Record<string, unknown>;
+
   /**
-   * The quote the engine froze for this order. Providers that price their
-   * own orders need it back — `quote.providerQuoteId` is the id they handed
-   * out from {@link PaymentProvider.getQuote}, and re-quoting instead would
-   * charge a price the user never saw. Oracle-priced providers can ignore it.
+   * The crypto quote the engine froze for this charge — CRYPTO RAILS ONLY.
+   * Rails that price their own orders need their quote id back, or the user
+   * would be charged a price they were never shown. A payment processor
+   * ignores this; it is only ever set when {@link PaymentProvider.getQuote}
+   * exists.
    */
   quote?: QuoteBreakdown;
   /**
-   * Where the crypto should be delivered, for providers that release it
-   * themselves rather than leaving it to your `SettlementAdapter`. Most
-   * rails ignore this — they only collect fiat.
+   * Where the crypto should be delivered — CRYPTO RAILS ONLY, and required
+   * by them. A payment processor ignores this: it collects fiat into the
+   * merchant account, there is nothing to deliver.
    */
   destinationAddress?: string;
-  /** Free-form provider-specific options passed through untouched. */
-  providerOptions?: Record<string, unknown>;
 }
 
 /** What a provider returns after building a charge. */
@@ -202,84 +179,6 @@ export interface ChargeState {
 }
 
 /**
- * What the engine asks a provider for when an offramp order is created:
- * where the user must send their crypto.
- */
-export interface CreateOfframpDepositRequest {
-  /** Crypto amount the user will send. */
-  cryptoAmount: number;
-  asset: CryptoAssetCode;
-  /** Fiat currency to pay out. */
-  currency: FiatCurrencyCode;
-  /** Opaque reference the provider should echo back (the order id). */
-  reference: string;
-  /**
-   * Where the fiat goes: the user's bank/PIX/BREB details. Shape is
-   * provider-specific (`accountNumber`, `taxId`, `pixKey`, `email`...) —
-   * the engine passes it through untouched.
-   */
-  destination: Record<string, unknown>;
-  /** The quote this deposit settles against, so the provider can bind its own quote id. */
-  quote?: QuoteBreakdown;
-  providerOptions?: Record<string, unknown>;
-}
-
-/**
- * Where an offramp user must send their crypto, and what they get back.
- *
- * Rails that take custody of the crypto themselves (rather than letting you
- * collect it into your own treasury) can only tell you this once the order
- * exists on their side — the address and memo are per-order, and sending to
- * the wrong one, or with no memo, generally loses the funds. Surface every
- * field of this verbatim to the user.
- */
-export interface OfframpDeposit {
-  /** Provider-side id of the offramp transaction. */
-  id: string;
-  /** Address the user sends crypto to. */
-  address: string;
-  /** Memo/tag that identifies the deposit, when the rail needs one. Sending without it usually means the funds can't be credited. */
-  memo?: string;
-  /** Memo kind, e.g. "text" for Stellar. */
-  memoType?: string;
-  /** Exact crypto amount expected — an amount mismatch is a common failure state. */
-  amount: number;
-  asset: CryptoAssetCode;
-  /** Chain the deposit must be made on, e.g. "STELLAR". Mismatched chains lose funds. */
-  network?: string;
-  /** Chain id in CAIP form when the provider gives one, e.g. "stellar:pubnet". */
-  chainId?: string;
-  /** Fiat the user receives once the deposit lands. */
-  fiatAmount?: number;
-  currency?: FiatCurrencyCode;
-  /** The provider's human-facing reference for this transaction. */
-  reference?: string;
-  /** Whether the provider must be told about the transfer explicitly (rather than watching the chain itself). */
-  notifyRequired?: boolean;
-  /** Endpoint to notify on, when `notifyRequired`. */
-  notifyEndpoint?: string;
-  /** True when the provider won't proceed until the user passes KYC. */
-  kycRequired?: boolean;
-  expiresAt?: number;
-  raw?: unknown;
-}
-
-/** Fiat payout instruction for offramp orders. */
-export interface CreatePayoutRequest {
-  amount: number;
-  currency: FiatCurrencyCode;
-  reference: string;
-  /** Provider-specific destination (CVU/CBU, PIX key, MP account email...). */
-  destination: Record<string, unknown>;
-}
-
-export interface PayoutResult {
-  id: string;
-  status: "pending" | "sent" | "failed";
-  raw?: unknown;
-}
-
-/**
  * Transport-agnostic view of an incoming HTTP request, so webhook handling
  * works with Express, Fastify, Next.js, Workers or anything else.
  */
@@ -304,46 +203,29 @@ export interface WebhookNotification {
 }
 
 /**
- * A regional payment rail: Mercado Pago, PIX, SPEI, Stripe... Implement this
- * interface to plug any provider into the engine.
+ * A payment rail: Mercado Pago, Stripe, or anything you plug in through
+ * `CustomProvider`. The four required methods are the whole contract for a
+ * payment processor — everything optional below is for crypto rails.
  */
 export interface PaymentProvider {
   /** Unique name used to select the provider ("mercadopago", ...). */
   readonly name: string;
   /** ISO 3166-1 alpha-2 country codes this provider can collect in. */
   readonly regions: readonly string[];
-  /** Fiat currencies this provider can collect/pay out. */
+  /** Fiat currencies this provider can collect. */
   readonly currencies: readonly FiatCurrencyCode[];
   /** Optional logo URL, for UIs that list providers (e.g. a payment-method picker). */
   readonly logoUrl?: string;
-  /**
-   * Short, human-readable summary of what this rail costs, e.g. `"1.0%"` or
-   * `"2.0% spread"` — for a picker to show next to each provider so the user
-   * can tell which is cheapest in their region at a glance. A static
-   * fallback: when the provider implements {@link getQuote}, the fee on a
-   * live quote is the authoritative number and this is only what's shown
-   * before an amount is known.
-   */
+  /** Short, human-readable summary of what this rail costs, e.g. `"1.0%"` — for a picker to show before an amount is known. */
   readonly feeLabel?: string;
   /**
-   * True when this rail delivers the crypto itself (an integrated ramp like
-   * Abroad or Etherfuse) rather than only collecting fiat and leaving the
-   * release to your `SettlementAdapter`. Skip your own settlement for these
-   * orders — running both would pay the user twice.
+   * True for a crypto rail: this provider does not collect fiat into a
+   * merchant account, it sells crypto to a destination wallet. Charges on
+   * these need `CreatePaymentParams.crypto`.
    */
   readonly settlesCrypto?: boolean;
 
-  /**
-   * The provider's own binding price, when it publishes one. Implement this
-   * and the engine prices orders on this rail with it instead of the
-   * oracle+spread — which is the real price the user pays, and the only way
-   * a picker can honestly compare two rails. Leave it off for a
-   * fiat-collection-only rail (Mercado Pago, Stripe), where the oracle is
-   * the right answer.
-   */
-  getQuote?(request: ProviderQuoteRequest): Promise<ProviderQuote>;
-
-  /** Build a fiat charge (QR, link or deposit instructions). */
+  /** Build a charge (QR, link or deposit instructions). */
   createCharge(request: CreateChargeRequest): Promise<Charge>;
 
   /** Fetch the current, trusted state of a charge from the provider API. */
@@ -361,100 +243,198 @@ export interface PaymentProvider {
    */
   parseWebhook(request: WebhookRequest): Promise<WebhookNotification | null>;
 
+  // -- Crypto-rail extensions (see the note at the top of this file) --------
+
   /**
-   * Open an offramp order and return where the user must send their crypto.
-   * Implement this for a rail that custodies the crypto leg itself, so the
-   * engine can put a real deposit address (and memo) on the order the moment
-   * it's created — the user has nowhere to send funds otherwise.
-   *
-   * Rails where YOU collect the crypto into your own treasury don't need
-   * this: implement {@link createPayout} instead and pay the fiat out once
-   * you've seen the transfer.
+   * The rail's own binding price for a crypto purchase — CRYPTO RAILS ONLY.
+   * When present, the engine takes a quote before building the charge and
+   * passes it back through {@link CreateChargeRequest.quote}, because these
+   * rails bind the order to a quote id they issued.
+   */
+  getQuote?(request: ProviderQuoteRequest): Promise<ProviderQuote>;
+
+  /**
+   * Open a crypto→fiat order and return where the user must send their
+   * crypto — CRYPTO RAILS ONLY, and never called by the paywall engine.
+   * Kept because the bundled rails implement it and it's reachable through
+   * `provider.createOfframpDeposit(...)` directly.
    */
   createOfframpDeposit?(request: CreateOfframpDepositRequest): Promise<OfframpDeposit>;
 
-  /** Send fiat to a user (offramp). Optional: not all rails support payouts. */
+  /**
+   * Send fiat OUT to somebody — a refund or a payout. Not called by the
+   * paywall engine (which only collects), but implemented by Mercado Pago
+   * and reachable directly when you need to return money.
+   */
   createPayout?(request: CreatePayoutRequest): Promise<PayoutResult>;
 }
 
 // ---------------------------------------------------------------------------
-// Oracle contract
+// Outbound money (payouts / crypto-rail offramp)
 // ---------------------------------------------------------------------------
+//
+// None of this is used by the paywall engine, which only ever collects. It
+// stays in the contract because the bundled providers implement it and you
+// may need it for refunds — call the provider method directly.
 
-/** Prices crypto assets in fiat. */
-export interface RateOracle {
-  /** Fiat units per 1 unit of `asset` (e.g. USDC → ARS = 1350.42). */
-  getRate(asset: CryptoAssetCode, currency: FiatCurrencyCode): Promise<number>;
+/** Fiat payout instruction (a refund, or a crypto rail's fiat leg). */
+export interface CreatePayoutRequest {
+  amount: number;
+  currency: FiatCurrencyCode;
+  reference: string;
+  /** Provider-specific destination (CVU/CBU, PIX key, MP account email...). */
+  destination: Record<string, unknown>;
 }
 
-// ---------------------------------------------------------------------------
-// Settlement contract
-// ---------------------------------------------------------------------------
+export interface PayoutResult {
+  id: string;
+  status: "pending" | "sent" | "failed";
+  raw?: unknown;
+}
 
-/** Context the engine passes when the crypto leg must move. */
-export interface SettlementContext {
-  order: RampOrderData;
-  /** Crypto asset to move. */
+/** What a crypto rail is asked for when a crypto→fiat order is opened. */
+export interface CreateOfframpDepositRequest {
+  /** Crypto amount the user will send. */
+  cryptoAmount: number;
   asset: CryptoAssetCode;
-  /** Crypto amount to move. */
-  amount: number;
-  /** Destination wallet (onramp) — absent for offramp collections. */
-  wallet?: string;
+  /** Fiat currency to pay out. */
+  currency: FiatCurrencyCode;
+  /** Opaque reference the rail should echo back. */
+  reference: string;
+  /**
+   * Where the fiat goes: the user's bank/PIX/BREB details. Shape is
+   * rail-specific (`accountNumber`, `taxId`, `pixKey`, `email`...) — passed
+   * through untouched.
+   */
+  destination: Record<string, unknown>;
+  /** The quote this deposit settles against, so the rail can bind its own quote id. */
+  quote?: QuoteBreakdown;
+  providerOptions?: Record<string, unknown>;
 }
 
 /**
- * Moves the crypto leg. Implement `release` to send crypto to the user's
- * wallet after an approved onramp payment — with your own signer, a custodial
- * API, an exchange withdrawal, etc. The engine never touches keys.
+ * Where an offramp user must send their crypto, and what they get back.
+ *
+ * Rails that take custody of the crypto themselves can only tell you this
+ * once the order exists on their side — the address and memo are per-order,
+ * and sending to the wrong one, or with no memo, generally loses the funds.
+ * Surface every field of this verbatim to the user.
  */
-export interface SettlementAdapter {
-  release(context: SettlementContext): Promise<{ txId?: string } | void>;
-}
-
-/** Shorthand: a bare function is accepted anywhere a SettlementAdapter is. */
-export type SettlementFn = (context: SettlementContext) => Promise<{ txId?: string } | void>;
-
-// ---------------------------------------------------------------------------
-// Orders & storage
-// ---------------------------------------------------------------------------
-
-/** Persisted representation of a ramp order. */
-export interface RampOrderData {
-  /** Engine-generated id; also sent to providers as the charge reference. */
+export interface OfframpDeposit {
+  /** Rail-side id of the offramp transaction. */
   id: string;
-  direction: RampDirection;
-  status: RampOrderStatus;
-  provider: string;
-  quote: QuoteBreakdown;
-  /** Destination wallet for onramp releases. */
-  wallet?: string;
-  /** Fiat payout destination for offramp orders. */
-  payoutDestination?: Record<string, unknown>;
-  /**
-   * Where the user must send crypto to fulfil an offramp order, for
-   * providers that custody the crypto leg (see
-   * {@link PaymentProvider.createOfframpDeposit}). Absent when you collect
-   * the crypto into your own treasury instead.
-   */
-  deposit?: OfframpDeposit;
-  /** The fiat charge built for onramp orders. */
-  charge?: Charge;
-  /** Provider payment id once known (charge id or webhook payment id). */
-  chargeId?: string;
-  /** Settlement transaction id (crypto release / payout id). */
-  settlementTxId?: string;
-  /** Arbitrary user metadata. */
-  metadata?: Record<string, unknown>;
-  createdAt: number;
-  updatedAt: number;
+  /** Address the user sends crypto to. */
+  address: string;
+  /** Memo/tag identifying the deposit, when the rail needs one. Sending without it usually means the funds can't be credited. */
+  memo?: string;
+  /** Memo kind, e.g. "text" for Stellar. */
+  memoType?: string;
+  /** Exact crypto amount expected — an amount mismatch is a common failure state. */
+  amount: number;
+  asset: CryptoAssetCode;
+  /** Chain the deposit must be made on, e.g. "STELLAR". Mismatched chains lose funds. */
+  network?: string;
+  /** Chain id in CAIP form when the rail gives one, e.g. "stellar:pubnet". */
+  chainId?: string;
+  /** Fiat the user receives once the deposit lands. */
+  fiatAmount?: number;
+  currency?: FiatCurrencyCode;
+  /** The rail's human-facing reference for this transaction. */
+  reference?: string;
+  /** Whether the rail must be told about the transfer explicitly (rather than watching the chain itself). */
+  notifyRequired?: boolean;
+  /** Endpoint to notify on, when `notifyRequired`. */
+  notifyEndpoint?: string;
+  /** True when the rail won't proceed until the user passes KYC. */
+  kycRequired?: boolean;
+  expiresAt?: number;
+  raw?: unknown;
 }
 
-/** Pluggable persistence. The default is an in-memory Map (dev only). */
-export interface OrderStore {
-  save(order: RampOrderData): Promise<void>;
-  get(id: string): Promise<RampOrderData | null>;
-  /** Find by provider charge id (webhooks may only carry the payment id). */
-  findByChargeId(provider: string, chargeId: string): Promise<RampOrderData | null>;
-  update(id: string, patch: Partial<RampOrderData>): Promise<RampOrderData | null>;
-  list(): Promise<RampOrderData[]>;
+// ---------------------------------------------------------------------------
+// Crypto-rail extensions
+// ---------------------------------------------------------------------------
+
+/**
+ * Side of the crypto trade being priced. The paywall engine only ever asks
+ * for `"onramp"` (fiat in); `"offramp"` remains in the type because the
+ * bundled rails' own clients expose both and reuse this shape.
+ */
+export type QuoteDirection = "onramp" | "offramp";
+
+/** What the engine asks a crypto rail to price. */
+export interface ProviderQuoteRequest {
+  direction: QuoteDirection;
+  /** Fiat currency of the payment leg. */
+  currency: FiatCurrencyCode;
+  /** Crypto asset being bought. */
+  asset: CryptoAssetCode;
+  /** Fiat amount to price from — set this or `cryptoAmount`. */
+  amount?: number;
+  /** Crypto amount to price from — set this or `amount`. */
+  cryptoAmount?: number;
+  /** Preferred payment method, when the rail prices per method. */
+  method?: PaymentMethod;
+  /** Free-form provider-specific options passed through untouched. */
+  providerOptions?: Record<string, unknown>;
+}
+
+/** A crypto rail's own binding price for one conversion. */
+export interface ProviderQuote {
+  /** Fiat the user pays. */
+  fiatAmount: number;
+  /** Crypto the destination wallet receives. */
+  cryptoAmount: number;
+  /** The rail's id for this quote, echoed back when the charge is created. */
+  quoteId?: string;
+  /** The rail's stated fee, when it publishes one. */
+  fee?: QuoteFee;
+  /** When the quote stops being honoured (ms since epoch). */
+  expiresAt?: number;
+  /** Raw provider response, untouched. */
+  raw?: unknown;
+}
+
+/** A rail's own stated fee on a quote. */
+export interface QuoteFee {
+  /** Fee amount, in {@link currency}. */
+  amount: number;
+  /** Currency the fee is expressed in — often the crypto asset, not the fiat. */
+  currency: string;
+  /** How the rail computes it, when it says. */
+  type?: "combined" | "fixed" | "none" | "percentage" | string;
+}
+
+/**
+ * Snapshot of the crypto conversion frozen onto a payment — crypto rails
+ * only. `rate` equals `effectiveRate` and `spread` is always 0: the rail
+ * quotes one all-in price and the engine applies nothing on top, so
+ * presenting a mid rate and a spread would invent a breakdown nobody gave.
+ * What the rail does publish — its fee — is carried verbatim in {@link fee}.
+ */
+export interface QuoteBreakdown {
+  /** Crypto asset being bought. */
+  asset: CryptoAssetCode;
+  /** Fiat currency of the payment leg. */
+  currency: FiatCurrencyCode;
+  /** Fiat units per 1 crypto unit. */
+  rate: number;
+  /** Always 0 — the engine adds no spread of its own. */
+  spread: number;
+  /** Same as {@link rate}; kept distinct so callers don't have to special-case. */
+  effectiveRate: number;
+  /** Fiat amount of the payment. */
+  fiatAmount: number;
+  /** Crypto amount delivered. */
+  cryptoAmount: number;
+  /** When the quote was taken (ms since epoch). */
+  quotedAt: number;
+  /** Rail that priced it. */
+  provider?: string;
+  /** The rail's own id for this quote, required back at charge creation. */
+  providerQuoteId?: string;
+  /** The rail's stated fee. */
+  fee?: QuoteFee;
+  /** When the rail stops honouring it (ms since epoch). */
+  expiresAt?: number;
 }

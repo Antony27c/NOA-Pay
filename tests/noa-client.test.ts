@@ -1,26 +1,26 @@
-/** Tests for NoaClient — the single entry point wiring ramp + Etherfuse + Koywe + SEP helpers. */
+/** Tests for NoaClient — the single entry point wiring the paywall engine + Etherfuse + Koywe + SEP helpers. */
 
 import { describe, expect, it } from "vitest";
 import { NoaClient } from "@/core/NoaClient";
-import { CoinGeckoOracle } from "@/oracles/CoinGeckoOracle";
+import { AccessManager } from "@/access/AccessManager";
 import { fetchStellarToml } from "@/client/sep";
 import { createMockFetch } from "./helpers/mockFetch";
 
 describe("NoaClient — mercadopago only", () => {
-  it("builds client.ramp and client.mercadopago; leaves etherfuse/koywe undefined", () => {
+  it("builds client.payments and client.mercadopago; leaves etherfuse/koywe undefined", () => {
     const { fetchImpl } = createMockFetch([]);
     const client = new NoaClient({
       mercadopago: { accessToken: "TEST-token", fetch: fetchImpl },
     });
 
-    expect(client.ramp).toBeDefined();
+    expect(client.payments).toBeDefined();
     expect(client.mercadopago).toBeDefined();
     expect(client.etherfuse).toBeUndefined();
     expect(client.koywe).toBeUndefined();
-    expect(client.oracle).toBeInstanceOf(CoinGeckoOracle);
+    expect(client.access).toBeInstanceOf(AccessManager);
   });
 
-  it("routes onramp calls through client.ramp to the right per-currency account", async () => {
+  it("routes payments through client.payments to the right per-currency account", async () => {
     const { fetchImpl: arFetch, requests: arRequests } = createMockFetch([
       { route: "POST /checkout/preferences", response: { id: "ar-pref", init_point: "https://mp.example/ar" } },
     ]);
@@ -49,18 +49,18 @@ describe("NoaClient — mercadopago only", () => {
       },
     });
 
-    const arOrder = await client.ramp!.onramp({ provider: "mercadopago", amount: 1000, currency: "ARS", method: "link" });
-    expect(arOrder.charge?.link).toBe("https://mp.example/ar");
+    const arPayment = await client.payments!.createPayment({ provider: "mercadopago", amount: 1000, currency: "ARS", method: "link" });
+    expect(arPayment.charge?.link).toBe("https://mp.example/ar");
     expect(arRequests[0]!.headers["authorization"]).toBe("Bearer TEST-ar-token");
 
-    const brOrder = await client.ramp!.onramp({ provider: "mercadopago", amount: 100, currency: "BRL", method: "qr" });
-    expect(brOrder.charge?.qr).toBe("00020126...BR");
+    const brPayment = await client.payments!.createPayment({ provider: "mercadopago", amount: 100, currency: "BRL", method: "qr" });
+    expect(brPayment.charge?.qr).toBe("00020126...BR");
     expect(brRequests[0]!.headers["authorization"]).toBe("Bearer TEST-br-token");
   });
 });
 
 describe("NoaClient — etherfuse/koywe only", () => {
-  it("builds client.etherfuse/client.koywe and leaves client.ramp undefined", () => {
+  it("builds client.etherfuse/client.koywe and leaves client.payments undefined", () => {
     const client = new NoaClient({
       etherfuse: { apiKey: "api_sand:test", environment: "sandbox" },
       koywe: { clientId: "id", secret: "secret", baseUrl: "https://api-sandbox.koywe.com", usdcIssuer: "GISSUER" },
@@ -68,30 +68,43 @@ describe("NoaClient — etherfuse/koywe only", () => {
 
     expect(client.etherfuse).toBeDefined();
     expect(client.koywe).toBeDefined();
-    expect(client.ramp).toBeUndefined();
+    expect(client.payments).toBeUndefined();
     expect(client.mercadopago).toBeUndefined();
   });
 
-  it("rejects settlement/store/webhooks with no fiat provider configured", () => {
+  it("rejects store/webhooks with no payment provider configured", () => {
     expect(
       () =>
         new NoaClient({
           etherfuse: { apiKey: "api_sand:test", environment: "sandbox" },
-          settlement: async () => ({}),
+          webhooks: { endpoints: [{ url: "https://app.example/hooks", secret: "s" }] },
         }),
-    ).toThrow(/needs at least one fiat provider/);
+    ).toThrow(/needs at least one payment provider/);
   });
 });
 
-describe("NoaClient — shared oracle and sep helpers", () => {
-  it("uses a RateOracle instance passed in as-is", () => {
+describe("NoaClient — access and sep helpers", () => {
+  it("exposes access even with no payment rail configured", async () => {
+    const client = new NoaClient({});
+
+    expect(client.payments).toBeUndefined();
+    await client.access.grant({ subject: "u1", resource: "article-42" });
+    expect(await client.hasAccess("u1", "article-42")).toBe(true);
+    expect(await client.hasAccess("u1", "other")).toBe(false);
+  });
+
+  it("shares one AccessManager between client.access and client.payments", async () => {
     const { fetchImpl } = createMockFetch([]);
-    const customOracle = { getRate: async () => 1234 };
-    const client = new NoaClient({
-      mercadopago: { accessToken: "TEST-token", fetch: fetchImpl },
-      oracle: customOracle,
-    });
-    expect(client.oracle).toBe(customOracle);
+    const client = new NoaClient({ mercadopago: { accessToken: "TEST-token", fetch: fetchImpl } });
+
+    expect(client.payments!.access).toBe(client.access);
+    await client.payments!.access.grant({ subject: "u1", resource: "r" });
+    expect(await client.hasAccess("u1", "r")).toBe(true);
+  });
+
+  it("reports why access was denied", async () => {
+    const client = new NoaClient({});
+    expect(await client.checkAccess("u1", "r")).toMatchObject({ allowed: false, reason: "not_granted" });
   });
 
   it("exposes the real SEP helper functions under client.sep", () => {
@@ -170,12 +183,12 @@ describe("NoaClient — auto-dispatch (client.<method> without client.mercadopag
     expect(quote.id).toBe("q-2");
   });
 
-  it("leaves client.mercadopago/client.koywe/client.ramp/client.destroy working normally", () => {
+  it("leaves client.mercadopago/client.koywe/client.payments/client.destroy working normally", () => {
     const { fetchImpl } = createMockFetch([]);
     const client = new NoaClient({ mercadopago: { accessToken: "TEST-token", fetch: fetchImpl } });
 
     expect(client.mercadopago).toBeInstanceOf(Object);
-    expect(client.ramp).toBeDefined();
+    expect(client.payments).toBeDefined();
     expect(client.koywe).toBeUndefined();
     expect(() => client.destroy()).not.toThrow();
   });

@@ -3,8 +3,8 @@
  *
  * Point your Mercado Pago application's webhook URL to this endpoint
  * (e.g. https://myapp.com/webhooks/mercadopago). The engine does the rest:
- * verifies the x-signature header, re-fetches the payment, matches the
- * order, and releases the crypto through your settlement.
+ * verifies the x-signature header, re-fetches the payment, matches it to the
+ * payment you created, checks the amount, and unlocks what it paid for.
  *
  * Run with: npx tsx examples/mercadopago/webhook-server.ts
  * Env vars: MP_AR_ACCESS_TOKEN and/or MP_BR_ACCESS_TOKEN in .env
@@ -12,9 +12,9 @@
  */
 
 import { createServer } from "node:http";
-import { NoaRamp, CoinGeckoOracle, MercadoPagoProvider, FiatCurrency } from "../../src/index";
+import { NoaPay, MercadoPagoProvider, FiatCurrency } from "../../src/index";
 
-const ramp = new NoaRamp({
+const pay = new NoaPay({
   providers: [
     new MercadoPagoProvider({
       // Multi-account: a notification's currency picks which account
@@ -35,16 +35,16 @@ const ramp = new NoaRamp({
       sandbox: false,
     }),
   ],
-  oracle: new CoinGeckoOracle({ apiKey: process.env.COINGECKO_API_KEY }), // key optional
-  settlement: async ({ wallet, amount, asset }) => {
-    console.log(`→ releasing ${amount} ${asset} to ${wallet}`);
-    return { txId: "simulated-tx" };
-  },
+  // In production, back these with your database — an in-memory store loses
+  // every in-flight payment (and everyone's access) on restart.
+  // store: new MyPaymentStore(), accessStore: new MyAccessStore(),
 });
 
-ramp.on("payment:approved", (order) => console.log("✓ paid:", order.id));
-ramp.on("settlement:released", (order, { txId }) => console.log("✓ crypto sent:", txId));
-ramp.on("order:completed", (order) => console.log("✓ completed:", order.id));
+pay.on("payment:paid", (payment) => console.log("✓ paid:", payment.id, payment.amount, payment.currency));
+pay.on("access:granted", (entitlement) =>
+  console.log("✓ unlocked:", entitlement.resource, "for", entitlement.subject, "until", entitlement.expiresAt ? new Date(entitlement.expiresAt).toISOString() : "forever"),
+);
+pay.on("payment:rejected", (payment) => console.log("✗ not paid:", payment.id, payment.status));
 
 const server = createServer((req, res) => {
   if (req.method !== "POST" || !req.url?.startsWith("/webhooks/mercadopago")) {
@@ -55,7 +55,7 @@ const server = createServer((req, res) => {
   let body = "";
   req.on("data", (chunk) => (body += chunk));
   req.on("end", async () => {
-    const result = await ramp.handleWebhook("mercadopago", {
+    const result = await pay.handleWebhook("mercadopago", {
       body,
       headers: req.headers,
       url: req.url,

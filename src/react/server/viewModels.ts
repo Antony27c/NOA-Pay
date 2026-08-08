@@ -1,17 +1,17 @@
 /**
- * Maps SDK responses — `RampOrderData` (NoaRamp/NoaClient), Etherfuse's
+ * Maps SDK responses — `PaymentData` (NoaPay/NoaClient), Etherfuse's
  * `Order`/`OrderReceipt`, `DepositInstructions` — into the plain, typed props
  * `noa-pay/react` components expect.
  *
  * Server-only by convention: these run right after the calls that produced
- * the data they normalize (`ramp.onramp()`, `ramp.getOrder()`,
- * `client.orders.create()`...), which need provider API keys. Nothing here
- * touches the network itself — it's pure formatting — but keeping it behind
- * `noa-pay/react/server` keeps the client bundle free of the
- * provider SDKs these types come from.
+ * the data they normalize (`payments.createPayment()`,
+ * `payments.getPayment()`, `client.orders.create()`...), which need provider
+ * API keys. Nothing here touches the network itself — it's pure formatting —
+ * but keeping it behind `noa-pay/react/server` keeps the client bundle free
+ * of the provider SDKs these types come from.
  */
 
-import type { Charge, OfframpDeposit, QuoteBreakdown, RampOrderData } from "@/core/types";
+import type { Charge, OfframpDeposit, PaymentData, QuoteBreakdown } from "@/core/types";
 import type { APIOrder, DepositInstructions } from "@/types/index";
 import type { SummaryRowProps } from "../primitives/SummaryRow";
 import type { DetailRowProps } from "../primitives/DetailRow";
@@ -19,13 +19,15 @@ import type { QRCodeProps } from "../primitives/QRCode";
 import { renderQrDataUrl } from "./qr";
 
 const STATUS_COLOR: Record<string, string> = {
-  created: "#9CA3AF",
+  pending: "#9CA3AF",
   paid: "#16A34A",
-  settling: "#F59E0B",
-  completed: "#16A34A",
   failed: "#DC2626",
   expired: "#DC2626",
   canceled: "#DC2626",
+  refunded: "#F59E0B",
+  // Etherfuse `APIOrder` statuses, rendered by `apiOrderToDetailRows` below.
+  created: "#9CA3AF",
+  completed: "#16A34A",
 };
 
 function formatFiat(amount: number, currency: string): string {
@@ -37,13 +39,11 @@ function formatFiat(amount: number, currency: string): string {
 }
 
 /**
- * Order summary rows (subtotal/fee/total-style breakdown) from a quote.
+ * Summary rows (amount/fee/total-style breakdown) from a crypto rail's quote.
  *
- * The middle rows depend on who priced it. An oracle-priced quote shows the
- * mid rate and your spread, because those are the two numbers that produced
- * it. A provider-priced one (`source: "provider"`) shows the provider's own
- * fee instead and no spread row — the engine applied none, and rendering
- * "0.00%" there would imply the rail is free.
+ * Only the rail's own fee is shown, never a spread: the engine quotes
+ * nothing itself and adds nothing on top, so a "0.00%" row would imply the
+ * rail is free. Crypto rails only — a payment processor has no quote.
  */
 export function quoteToSummaryRows(quote: QuoteBreakdown): SummaryRowProps[] {
   const rows: SummaryRowProps[] = [
@@ -52,8 +52,6 @@ export function quoteToSummaryRows(quote: QuoteBreakdown): SummaryRowProps[] {
   ];
   if (quote.fee && quote.fee.amount > 0) {
     rows.push({ label: "Provider fee", value: `${quote.fee.amount} ${quote.fee.currency}` });
-  } else if (quote.source !== "provider" && quote.spread > 0) {
-    rows.push({ label: "Fee", value: `${(quote.spread * 100).toFixed(2)}%` });
   }
   rows.push({ label: "Total", value: formatFiat(quote.fiatAmount, quote.currency), size: 18, weight: 700 });
   return rows;
@@ -87,32 +85,29 @@ export function offrampDepositToDetailRows(deposit: OfframpDeposit): DetailRowPr
 }
 
 /**
- * Transaction-detail rows (status, id, method, dates) for a ramp order.
+ * Transaction-detail rows (status, id, method, dates) for a payment.
  *
- * `settlementTxId` is chain-agnostic at the SDK level (`SettlementFn` can
- * release on whatever network the caller wires up), so this doesn't assume
- * a block explorer on its own — pass `settlementTxUrl` to make the
- * "Settlement Tx" row clickable, e.g.
- * `(txId) => \`https://stellar.expert/explorer/testnet/tx/${txId}\`` for a
- * real Stellar release. Return `undefined` from it to leave a given id as
- * plain text (e.g. one that isn't a real on-chain tx, like a simulated
- * fallback id).
+ * When the payment unlocked something, the resource it paid for and the
+ * expiry of the access it bought are part of the receipt — a paywall
+ * customer's first question after "did it go through" is "until when".
  */
-export function rampOrderToDetailRows(order: RampOrderData, options?: { settlementTxUrl?: (txId: string) => string | undefined }): DetailRowProps[] {
+export function paymentToDetailRows(payment: PaymentData, options?: { accessExpiresAt?: number }): DetailRowProps[] {
   const rows: DetailRowProps[] = [
-    { label: "Order ID", value: order.id },
-    { label: "Status", value: order.status, valueColor: STATUS_COLOR[order.status] ?? "var(--noa-fg, #111827)", capitalize: true },
-    { label: "Provider", value: order.provider, capitalize: true },
+    { label: "Payment ID", value: payment.id },
+    { label: "Status", value: payment.status, valueColor: STATUS_COLOR[payment.status] ?? "var(--noa-fg, #111827)", capitalize: true },
+    { label: "Provider", value: payment.provider, capitalize: true },
   ];
-  if (order.chargeId) rows.push({ label: "Payment ID", value: order.chargeId });
-  if (order.charge?.method) rows.push({ label: "Method", value: order.charge.method, capitalize: true });
-  if (order.settlementTxId) rows.push({ label: "Settlement Tx", value: order.settlementTxId, href: options?.settlementTxUrl?.(order.settlementTxId), copyable: true });
-  rows.push({ label: "Created", value: new Date(order.createdAt).toLocaleString() });
+  if (payment.chargeId) rows.push({ label: "Charge ID", value: payment.chargeId });
+  if (payment.charge?.method) rows.push({ label: "Method", value: payment.charge.method, capitalize: true });
+  if (payment.resource) rows.push({ label: "Unlocks", value: payment.resource });
+  const expiresAt = options?.accessExpiresAt ?? (payment.paidAt && payment.accessDuration ? payment.paidAt + payment.accessDuration : undefined);
+  if (expiresAt) rows.push({ label: "Access until", value: new Date(expiresAt).toLocaleString() });
+  rows.push({ label: "Created", value: new Date(payment.createdAt).toLocaleString() });
   return rows;
 }
 
 /**
- * QR props for a ramp order's charge, ready to spread into `<QRCode>`.
+ * QR props for a payment's charge, ready to spread into `<QRCode>`.
  * Returns `null` when the charge has no scannable payload (e.g. a payment
  * link or transfer-only charge).
  */

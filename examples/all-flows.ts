@@ -1,10 +1,10 @@
 /**
  * Runs every real flow this package ships, one after another, in a single
- * execution: the simulated-webhook settlement demo, Etherfuse (all 5
+ * execution: the simulated-webhook paywall demo, Etherfuse (all 5
  * chains), Mercado Pago (payment link + PIX), Koywe, and the generic
  * SEP-1/10/24 module. It's the "everything at once" version of:
  *
- *   npm run demo                      (settlement demo only)
+ *   npm run demo                      (paywall demo only)
  *   npm run flow                      (Etherfuse only)
  *   npm run flow:mercadopago:link
  *   npm run flow:mercadopago:pix
@@ -19,8 +19,8 @@
  *   (and vice versa).
  * - The ones that need credentials not present in `.env` (Mercado Pago,
  *   Koywe) return `null` and are skipped cleanly — you don't need every
- *   account configured for this to be useful. The settlement demo,
- *   Etherfuse, and SEP need no credentials of their own (the settlement
+ *   account configured for this to be useful. The paywall demo,
+ *   Etherfuse, and SEP need no credentials of their own (the paywall
  *   demo runs fully offline against a local simulator; Etherfuse only
  *   needs a sandbox API key; SEP runs against a public reference anchor,
  *   generating its own throwaway wallet).
@@ -32,7 +32,7 @@
  */
 
 import "dotenv/config";
-import { runSettlementDemo, printSettlementDemoSummary } from "./mercadopago/settlement-demo";
+import { runPaywallDemo, printPaywallDemoSummary } from "./mercadopago/paywall-demo";
 import { createPaymentLinkExample } from "./mercadopago/payment-link";
 import { createPixChargeExample } from "./mercadopago/pix";
 import { runEtherfuseFlow, printEtherfuseSummary } from "./etherfuse/full-flow";
@@ -40,7 +40,7 @@ import { runKoyweFlow, printKoyweSummary } from "./koywe/full-flow";
 import { runSepFlow, printSepSummary } from "./sep/full-flow";
 
 interface Ran {
-  settlementDemo: boolean;
+  paywallDemo: boolean;
   etherfuse: boolean;
   mercadopagoLink: boolean;
   mercadopagoPix: boolean;
@@ -50,7 +50,7 @@ interface Ran {
 
 async function main(): Promise<Ran> {
   const ran: Ran = {
-    settlementDemo: false,
+    paywallDemo: false,
     etherfuse: false,
     mercadopagoLink: false,
     mercadopagoPix: false,
@@ -58,13 +58,13 @@ async function main(): Promise<Ran> {
     sep: false,
   };
 
-  console.log("\n\n█████ 1/6 — Settlement demo: simulated webhook → automatic USDC release █████");
+  console.log("\n\n█████ 1/6 — Paywall demo: simulated webhook → automatic unlock █████");
   try {
-    const summary = await runSettlementDemo();
-    printSettlementDemoSummary(summary);
-    ran.settlementDemo = true;
+    const summary = await runPaywallDemo();
+    printPaywallDemoSummary(summary);
+    ran.paywallDemo = true;
   } catch (error) {
-    console.error("✘ The settlement demo failed entirely — continuing with the rest:", error);
+    console.error("✘ The paywall demo failed entirely — continuing with the rest:", error);
   }
 
   console.log("\n\n█████ 2/6 — Etherfuse (all chains) ████████████████████████");
@@ -122,7 +122,7 @@ function printOverallSummary(ran: Ran) {
   console.log("\n\n══════════════════════════════════════════════════════════");
   console.log("  OVERALL SUMMARY — all-flows.ts");
   console.log("══════════════════════════════════════════════════════════");
-  console.log(line("Settlement demo (simulated webhook → USDC release)", ran.settlementDemo));
+  console.log(line("Paywall demo (simulated webhook → access unlocked)", ran.paywallDemo));
   console.log(line("Etherfuse (all chains)", ran.etherfuse));
   console.log(line("Mercado Pago — payment link", ran.mercadopagoLink));
   console.log(line("Mercado Pago — PIX", ran.mercadopagoPix));

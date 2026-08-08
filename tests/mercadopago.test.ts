@@ -510,8 +510,8 @@ describe("MercadoPagoProvider multi-account (per-country credentials)", () => {
     expect(ar.currencies).toEqual(["ARS"]);
   });
 
-  it("registers two country-scoped instances in the same NoaRamp under distinct names", async () => {
-    const { NoaRamp } = await import("@/core/NoaRamp");
+  it("registers two country-scoped instances in the same NoaPay under distinct names", async () => {
+    const { NoaPay } = await import("@/core/NoaPay");
     const { fetchImpl: arFetch, requests: arRequests } = createMockFetch([
       { route: "POST /checkout/preferences", response: { id: "ar-pref", init_point: "https://mp.example/ar" } },
     ]);
@@ -538,24 +538,21 @@ describe("MercadoPagoProvider multi-account (per-country credentials)", () => {
       fetch: brFetch,
     });
 
-    const ramp = new NoaRamp({
-      providers: [ar, br],
-      oracle: { getRate: async () => 1000 },
-    });
+    const pay = new NoaPay({ providers: [ar, br] });
 
-    const arOrder = await ramp.onramp({ provider: "mercadopago-ar", amount: 1000, currency: "ARS", method: "link" });
-    expect(arOrder.charge?.link).toBe("https://mp.example/ar");
+    const arPayment = await pay.createPayment({ provider: "mercadopago-ar", amount: 1000, currency: "ARS", method: "link" });
+    expect(arPayment.charge?.link).toBe("https://mp.example/ar");
     expect(arRequests[0]!.headers["authorization"]).toBe("Bearer TEST-ar-token");
 
-    const brOrder = await ramp.onramp({ provider: "mercadopago-br", amount: 100, currency: "BRL", method: "qr" });
-    expect(brOrder.charge?.qr).toBe("00020126...BR");
+    const brPayment = await pay.createPayment({ provider: "mercadopago-br", amount: 100, currency: "BRL", method: "qr" });
+    expect(brPayment.charge?.qr).toBe("00020126...BR");
     expect(brRequests[0]!.headers["authorization"]).toBe("Bearer TEST-br-token");
 
     // Each instance only accepts its own market's currency — asking the AR
     // one to charge in reais is a clear error, not a confusing 401 from the
     // real API.
     await expect(
-      ramp.onramp({ provider: "mercadopago-ar", amount: 100, currency: "BRL", method: "qr" }),
+      pay.createPayment({ provider: "mercadopago-ar", amount: 100, currency: "BRL", method: "qr" }),
     ).rejects.toThrow(/does not support BRL/);
   });
 });

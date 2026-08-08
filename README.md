@@ -1,6 +1,6 @@
 # noa-pay
 
-Crypto onramp/offramp toolkit for Latin America. **One client, `NoaClient`**, wires together regional fiat rails (Mercado Pago payment links & PIX, SPEI) with automatic stablecoin release, full on/off-ramp anchors to USDC on Stellar (Etherfuse, Koywe), and composable SEP-1/10/24 helpers for any SEP-compliant anchor — priced with CoinGecko plus your own spread.
+Paywall adapter for Latin America. **One client, `NoaClient`**, turns an amount into something payable on a regional rail (Mercado Pago payment links & PIX, SPEI, or your own provider), confirms it from a verified webhook, and unlocks the content it paid for — with entitlements, expiry and revocation built in. Crypto rails (Etherfuse, Koywe, Abroad) and composable SEP-1/10/24 helpers are still bundled for the corridors that need them.
 
 **Documentation in other languages:** [Español](./readme/README.es.md) · [Português](./readme/README.pt-BR.md)
 
@@ -17,9 +17,9 @@ Crypto onramp/offramp toolkit for Latin America. **One client, `NoaClient`**, wi
   - [Sandbox vs. production](#sandbox-vs-production)
   - [Multi-account: one merchant per country](#multi-account-one-merchant-per-country)
   - [Webhook verification](#webhook-verification)
-- [Automatic settlement](#automatic-settlement)
-  - [How the quote works](#how-the-quote-works)
-  - [Offramp: buy USDC back, pay out fiat](#offramp-buy-usdc-back-pay-out-fiat)
+- [The paywall: payments and access](#the-paywall-payments-and-access)
+  - [Access, expiry and revocation](#access-expiry-and-revocation)
+  - [Crypto rails](#crypto-rails)
 - [Etherfuse](#etherfuse)
 - [Koywe](#koywe)
 - [SEP-1 / SEP-10 / SEP-24](#sep-1--sep-10--sep-24)
@@ -45,7 +45,7 @@ Node ≥ 18, ESM and CJS both work, TypeScript types included. No SDK dependency
 
 ## Quickstart
 
-Everything in this library — Mercado Pago, Etherfuse, Koywe, SEP, the automatic-settlement engine — is reachable from **one `NoaClient`**. You configure the pieces you use in a single object; the client exposes each as a property (`noa.mercadopago`, `noa.etherfuse`, `noa.koywe`, `noa.sep`, `noa.ramp`) instead of you importing and wiring `MercadoPagoProvider`, `EtherfuseClient`, `KoyweClient`, `NoaRamp`, and `CoinGeckoOracle` by hand.
+Everything in this library — Mercado Pago, the paywall engine, access control, Etherfuse, Koywe, SEP — is reachable from **one `NoaClient`**. You configure the pieces you use in a single object; the client exposes each as a property (`noa.payments`, `noa.access`, `noa.mercadopago`, `noa.etherfuse`, `noa.koywe`, `noa.sep`) instead of you importing and wiring `MercadoPagoProvider`, `NoaPay`, `AccessManager`, `EtherfuseClient` and `KoyweClient` by hand.
 
 ```ts
 import { NoaClient, FiatCurrency } from "noa-pay";
@@ -73,23 +73,23 @@ Run it:
 npx tsx quickstart.ts
 ```
 
-That's `charge.link`, a real Checkout Pro URL, from one `NoaClient`. Add Etherfuse, Koywe, and automatic settlement to the **same client** by adding to the **same config object** — nothing above changes, you're just filling in more of it:
+That's `charge.link`, a real Checkout Pro URL, from one `NoaClient`. Add the paywall engine, Etherfuse and Koywe to the **same client** by adding to the **same config object** — nothing above changes, you're just filling in more of it:
 
 ```ts
 const noa = new NoaClient({
   mercadopago: { accessToken: "YOUR_MERCADO_PAGO_ACCESS_TOKEN", sandbox: true },
   etherfuse: { apiKey: "YOUR_ETHERFUSE_API_KEY", environment: "sandbox" },
   koywe: { clientId: "YOUR_KOYWE_CLIENT_ID", secret: "YOUR_KOYWE_SECRET", environment: "sandbox" },
-  // Wiring `settlement` turns on `noa.ramp`: automatic USDC release once a
-  // Mercado Pago payment is confirmed (see "Automatic settlement" below).
-  settlement: async ({ wallet, amount, asset }) => ({ txId: await myWallet.transfer(asset, amount, wallet) }),
+  // Access lasts 30 days by default (see "The paywall" below).
+  defaults: { accessDuration: 30 * 24 * 60 * 60 * 1000 },
 });
 
+noa.payments;     // NoaPay — createPayment / handleWebhook; built once a payment provider exists
+noa.access;       // AccessManager — grant / check / revoke; always available
 noa.mercadopago;  // MercadoPagoProvider — createPaymentLink / createPixCharge
 noa.etherfuse;    // EtherfuseClient — full PIX/SPEI ramp to Stellar/Solana/Base/Polygon/Monad
 noa.koywe;        // KoyweClient — ARS/CLP/MXN/COP/PEN/BRL ramp to USDC on Stellar
 noa.sep;          // SEP-1/10/24 helpers, always available even with an empty config
-noa.ramp;         // NoaRamp — only built once a fiat provider + settlement exist
 ```
 
 Every section below configures one more corner of this same object. Every example is copy-paste-runnable the same way: save it, set the env vars it names, `npx tsx <file>.ts`. The [`examples/`](./examples) folder has the complete, runnable version of each one, plus `npm run flow:all` to run everything in sequence.
@@ -156,12 +156,12 @@ Missing a field a given provider needs throws immediately, naming exactly what's
 
 ## Features
 
-- **One client, every rail** — `NoaClient` wires Mercado Pago, Etherfuse, Koywe, and SEP helpers from a single config object; use as many or as few as you need.
-- **Automatic onramp** — build a QR or payment link; when the payment is approved the engine releases USDC (or any asset) to the user's wallet.
-- **Automatic offramp** — quote crypto → fiat and pay out through the provider.
-- **CoinGecko pricing with spread** — the rate and your spread are locked when the payment is built.
-- **Webhooks, both ways** — consumes provider webhooks automatically (signature check included) and emits your own signed webhooks.
-- **TypeScript, zero heavy deps** — works on Node ≥ 18. Bring your own wallet/signer; the library never touches private keys.
+- **One client, every rail** — `NoaClient` wires Mercado Pago, the paywall engine, access control, Etherfuse, Koywe and SEP helpers from a single config object; use as many or as few as you need.
+- **Charge → confirm → unlock** — build a QR or payment link; when the payment is confirmed the engine verifies it and grants access, automatically.
+- **Real access control** — entitlements with expiry, early renewal that stacks, revocation, and a `check` that says *why* access was denied.
+- **Never trusts a webhook body** — signature verified, payment re-read from the provider API, paid amount reconciled before anything unlocks. Duplicates are idempotent.
+- **Webhooks, both ways** — consumes provider webhooks automatically and emits your own signed ones.
+- **TypeScript, zero heavy deps** — works on Node ≥ 18, isomorphic, no provider SDKs.
 
 ## Configuration
 
@@ -183,19 +183,13 @@ cp .env.example .env
 
 ## Try it locally (no credentials needed)
 
-The repo ships a Mercado Pago simulator so you can run every action offline:
+The repo ships a Mercado Pago simulator so you can run every action offline, with no credentials at all:
 
 ```bash
-npm run demo      # console runner: quote → link → QR → webhook → auto USDC release → offramp
-npm run demo:ui   # web playground at http://localhost:4000 with one button per action
+npm run demo   # link → QR → signed webhook → automatic unlock → expiry, renewal, revocation
 ```
 
-`demo:ui` has two modes, picked by which `.env` file it loads — copy the matching `.example` to get started:
-
-```bash
-cp .env.test.example .env.test              # npm run demo:ui      — sandbox, ALWAYS (Mercado Pago can never place a real charge here)
-cp .env.production.example .env.production   # npm run demo:ui:prod — reads MP_SANDBOX from that file; set it to "false" only when you actually mean to place a real, chargeable preference
-```
+It covers the paths that are awkward to test against a real account: duplicate-webhook idempotency, amount-mismatch rejection, access lapsing, and the signed webhooks this library emits (received and verified by a local server it starts itself).
 
 ## Mercado Pago
 
@@ -279,45 +273,39 @@ const request = await noa.mercadopago!.buildTestWebhook(paymentId); // signed ex
 await noa.mercadopago!.verifyWebhook(request); // true
 ```
 
-## Automatic settlement
+## The paywall: payments and access
 
-Mercado Pago on its own just collects fiat — you decide what happens next. Add `settlement` to your `NoaClient` config and `noa.ramp` becomes the layer above that: it builds the charge, watches for the webhook, verifies the paid amount, and releases crypto for you.
+Mercado Pago on its own just collects fiat — you still have to decide who that money unlocks something for. `noa.payments` is the layer above it: it builds the charge, waits for the webhook, verifies the paid amount, and grants the entitlement. `noa.hasAccess(...)` is then the only thing your route handler needs.
 
-**See it prove itself, no credentials needed:** a real payment link only turns "approved" once a human pays it, so `npm run demo` (source: [`examples/mercadopago/settlement-demo.ts`](./examples/mercadopago/settlement-demo.ts)) runs the whole thing against a local Mercado Pago simulator instead — it fakes a payment being approved and builds a **signed webhook request using the same HMAC scheme real Mercado Pago uses**, then feeds it into `noa.ramp.handleWebhook(...)`. Everything past the HTTP layer is the real pipeline: signature check, re-fetching the payment, amount matching, calling your `settlement`, and releasing crypto. It also covers duplicate-webhook idempotency, amount-mismatch rejection, and the offramp payout side.
+**See it prove itself, no credentials needed:** a real payment link only turns "approved" once a human pays it, so `npm run demo` (source: [`examples/mercadopago/paywall-demo.ts`](./examples/mercadopago/paywall-demo.ts)) runs the whole thing against a local Mercado Pago simulator instead — it fakes a payment being approved and builds a **signed webhook request using the same HMAC scheme real Mercado Pago uses**, then feeds it into `noa.payments.handleWebhook(...)`. Everything past the HTTP layer is the real pipeline: signature check, re-fetching the payment, amount matching, granting access. It also covers duplicate-webhook idempotency, amount-mismatch rejection, expiry, early renewal and revocation.
 
 ```ts
-import { NoaClient, FiatCurrency, Asset } from "noa-pay";
+import { NoaClient, FiatCurrency } from "noa-pay";
 
 const noa = new NoaClient({
   mercadopago: { accessToken: "YOUR_MERCADO_PAGO_ACCESS_TOKEN", sandbox: true },
-  // oracle defaults to CoinGeckoOracle() (no key needed for light usage) — pass
-  // `oracle: { apiKey: "YOUR_COINGECKO_API_KEY" }` for higher rate limits.
-  settlement: async ({ wallet, amount, asset }) => {
-    const txId = await myWallet.transfer(asset, amount, wallet);
-    return { txId };
-  },
+  defaults: { accessDuration: 30 * 24 * 60 * 60 * 1000 }, // 30 days, unless a payment says otherwise
 });
 
-// 1. Build the payment. Rate + spread are locked right here.
-const order = await noa.ramp!.onramp({
+// 1. Build the payment. `subject` is who pays, `resource` is what it unlocks.
+const payment = await noa.payments!.createPayment({
   provider: "mercadopago",
-  amount: 5000,            // ARS the user will pay
+  amount: 5000,                 // ARS the user will pay
   currency: FiatCurrency.ARS,
-  asset: Asset.USDC,
-  spread: 0.02,             // your 2% margin over the CoinGecko rate
-  wallet: "USER_WALLET_ADDRESS",
-  method: "link",           // or "qr" for PIX (production only, see above)
+  subject: user.id,
+  resource: "article-42",
+  method: "link",               // or "qr" for PIX (production only, see above)
+  description: "Unlock: The Full Story",
 });
 
-console.log(order.charge.link);        // send the user here to pay
-console.log(order.quote.cryptoAmount); // USDC they will receive
+console.log(payment.charge.link); // send the user here to pay
 ```
 
 ```ts
 // 2. Receive the Mercado Pago webhook. That's it — the engine verifies the
-// signature, checks the paid amount, and calls your settlement.
+// signature, re-reads the payment, checks the amount, and unlocks access.
 app.post("/webhooks/mercadopago", express.json(), async (req, res) => {
-  const result = await noa.ramp!.handleWebhook("mercadopago", {
+  const result = await noa.payments!.handleWebhook("mercadopago", {
     body: req.body,
     headers: req.headers,
     url: req.url,
@@ -327,56 +315,76 @@ app.post("/webhooks/mercadopago", express.json(), async (req, res) => {
 ```
 
 ```ts
-// 3. Optional: listen to what happens.
-noa.ramp!.on("payment:approved", (order) => console.log("paid", order.id));
-noa.ramp!.on("settlement:released", (order, { txId }) => console.log("USDC sent", txId));
-noa.ramp!.on("order:completed", (order) => console.log("done", order.id));
+// 3. Guard the content.
+app.get("/articles/:id", async (req, res) => {
+  if (!(await noa.hasAccess(req.user.id, req.params.id))) return res.sendStatus(402);
+  res.send(article);
+});
 ```
 
-### How the quote works
-
-When you build a payment, the engine asks CoinGecko for the mid-market rate and applies your spread **at that moment**:
-
-| | Effective rate | Example (rate 1000, spread 2%) |
-|---|---|---|
-| Onramp | `rate * (1 + spread)` | user pays 1020 ARS per USDC |
-| Offramp | `rate * (1 - spread)` | user receives 980 ARS per USDC |
-
-The full breakdown is stored on the order:
-
 ```ts
-order.quote;
-// { asset: "USDC", currency: "ARS", rate: 1000, spread: 0.02,
-//   effectiveRate: 1020, fiatAmount: 5000, cryptoAmount: 4.901961, quotedAt: ... }
+// 4. Optional: listen to what happens.
+noa.payments!.on("payment:paid", (payment) => console.log("paid", payment.id));
+noa.payments!.on("access:granted", (e) => console.log("unlocked", e.resource, "for", e.subject));
 ```
 
-You can also quote without creating an order:
+**When the webhook doesn't arrive** (slow delivery, or a local dev server Mercado Pago can't reach), `confirmPayment` re-reads the payment from the provider and applies the same reconciliation. It's safe to call repeatedly — a payment that already unlocked access reports `duplicate` and grants nothing twice:
 
 ```ts
-const quote = await noa.ramp!.quote({ direction: "onramp", currency: FiatCurrency.ARS, amount: 5000, spread: 0.02 });
+const result = await noa.payments!.confirmPayment(payment.id); // → { outcome: "paid" | "pending" | "duplicate", ... }
 ```
 
-### Offramp: buy USDC back, pay out fiat
+### Access, expiry and revocation
+
+Entitlements live on `noa.access` and work with your own ids — a user id and an article slug, a tenant id and a plan name, whatever you already have. Nothing here needs a payment; grant access directly to comp someone, run a trial, or migrate existing customers.
 
 ```ts
-const order = await noa.ramp!.offramp({
-  provider: "mercadopago",
-  cryptoAmount: 100,               // USDC the user sends you
-  currency: FiatCurrency.ARS,
-  spread: 0.02,
-  destination: { email: "user@example.com" }, // Mercado Pago payout destination
+// Perpetual unlock — a one-off purchase that never lapses.
+await noa.access.grant({ subject: user.id, resource: "article-42" });
+
+// Time-limited.
+await noa.access.grant({ subject: user.id, resource: "pro-tier", duration: 30 * DAY });
+
+// Renewing early STACKS onto the time already paid for rather than discarding it.
+await noa.access.grant({ subject: user.id, resource: "pro-tier", duration: 30 * DAY, extend: true });
+
+// Refund, chargeback, abuse. The record is kept with `revokedAt` set, not deleted.
+await noa.access.revoke(entitlement.id);
+```
+
+`check` tells you *why* access was denied, so "your subscription expired" and "this is paid content" can render differently instead of collapsing into one 402:
+
+```ts
+const { allowed, reason, entitlement } = await noa.checkAccess(user.id, "pro-tier");
+// reason: "not_granted" | "expired" | "revoked"
+```
+
+Payments confirmed through the engine grant with `extend: true` automatically, so a user who renews before their current period ends keeps the remaining time.
+
+### Crypto rails
+
+Etherfuse, Koywe and Abroad are bundled, but they are **crypto ramps, not payment processors**: their charge is inseparable from a crypto purchase. They price the order themselves, require a destination wallet, and the money reaches *that wallet* rather than a merchant account. For a plain paywall charge, use Mercado Pago or your own rail via `CustomProvider`.
+
+When you do want one, pass `crypto.destinationAddress` — the engine takes the rail's own binding quote and passes it back at charge creation, so the buyer is charged the price they were shown:
+
+```ts
+const payment = await noa.payments!.createPayment({
+  provider: "abroad",
+  amount: 100,
+  currency: FiatCurrency.BRL,
+  crypto: { destinationAddress: "USER_STELLAR_ADDRESS", asset: Asset.USDC },
 });
 
-// Show the user your treasury wallet; when their USDC arrives:
-await noa.ramp!.confirmCryptoReceived(order.id, { txId: "..." });
-// → the engine pays out fiat via the provider automatically.
-// If the provider can't pay out, it emits "payout:required" so you can do it
-// your way, then call noa.ramp!.confirmPayoutSent(order.id).
+payment.quote; // { providerQuoteId, fiatAmount, cryptoAmount, fee, spread: 0, ... }
 ```
+
+`spread` is always `0` and `rate` always equals `effectiveRate`: the rail quotes one all-in price and this library adds nothing on top. There is no rate oracle anywhere in it.
+
+Omitting `crypto.destinationAddress` for one of these rails throws, naming what's missing — it never fabricates a wallet.
 
 ## Etherfuse
 
-`noa.etherfuse` is a full ramp client for the [Etherfuse](https://docs.etherfuse.com) API (BRL·PIX and MXN·SPEI against Solana, Stellar, Base, Polygon, Monad). Unlike Mercado Pago (which only collects fiat — the crypto leg is your own `settlement`), Etherfuse moves the crypto itself, so it doesn't go through `noa.ramp`:
+`noa.etherfuse` is a full ramp client for the [Etherfuse](https://docs.etherfuse.com) API (BRL·PIX and MXN·SPEI against Solana, Stellar, Base, Polygon, Monad). It's a crypto ramp, not a paywall rail — it sells tokenized stablebonds to a wallet rather than collecting fiat for you — so it's used directly rather than through `noa.payments` (see [Crypto rails](#crypto-rails) above):
 
 ```ts
 const noa = new NoaClient({ etherfuse: { apiKey: "YOUR_ETHERFUSE_API_KEY", environment: "sandbox" } });
@@ -396,7 +404,7 @@ Etherfuse webhook verification (Node-only) lives in the `noa-pay/webhooks` subpa
 
 ## Koywe
 
-`noa.koywe` is a dependency-free client for the [Koywe](https://docs-crypto.koywe.com) ramp API (ARS/CLP/MXN/COP/PEN/BRL ↔ USDC on Stellar). Like Etherfuse, Koywe delivers USDC directly to a Stellar address as part of the order, so it doesn't go through `noa.ramp` either:
+`noa.koywe` is a dependency-free client for the [Koywe](https://docs-crypto.koywe.com) ramp API (ARS/CLP/MXN/COP/PEN/BRL ↔ USDC on Stellar). Like Etherfuse, Koywe delivers USDC directly to a Stellar address as part of the order, so it's used directly rather than through `noa.payments`:
 
 ```ts
 import { NoaClient, FiatCurrency, Country } from "noa-pay";
@@ -492,7 +500,7 @@ const acme = createCustomProvider({
   },
 });
 
-const noa = new NoaClient({ customProviders: [acme], settlement: /* ... */ });
+const noa = new NoaClient({ customProviders: [acme] });
 ```
 
 Common response fields (`checkout_url`, `init_point`, `payment_url`, `qr_code`, `qr_code_base64`, `transaction_amount`, `external_reference`, nested `data`/`payment` objects...) are auto-mapped. For unusual shapes, take full control with `adapt`:
@@ -507,16 +515,15 @@ createCustomProvider({
 });
 ```
 
-Whatever the adapters return is still normalized and validated (a charge without a link/QR/deposit fails fast at creation), so `noa.ramp!.handleWebhook` and `order.charge.link` behave identically across built-in and custom providers.
+Whatever the adapters return is still normalized and validated (a charge without a link/QR/deposit fails fast at creation), so `noa.payments!.handleWebhook` and `payment.charge.link` behave identically across built-in and custom providers.
 
 ## Emitting your own webhooks
 
-Get notified on your backend(s) whenever an order moves — pass `webhooks` to `NoaClient`:
+Get notified on your backend(s) whenever a payment moves — pass `webhooks` to `NoaClient`:
 
 ```ts
 const noa = new NoaClient({
   mercadopago: { accessToken: "YOUR_MERCADO_PAGO_ACCESS_TOKEN", sandbox: true },
-  settlement: /* ... */,
   webhooks: {
     endpoints: [{ url: "https://myapp.com/hooks/noa", secret: "YOUR_OUTGOING_WEBHOOK_SECRET" }],
   },
@@ -531,22 +538,27 @@ import { verifyNoaSignature } from "noa-pay";
 const ok = await verifyNoaSignature(rawBody, req.get("x-noa-signature"), secret);
 ```
 
-Events: `order.created`, `payment.approved`, `payment.rejected`, `payment.mismatch`, `settlement.released`, `settlement.failed`, `payout.required`, `order.completed`.
+Events: `payment.created`, `payment.paid`, `payment.rejected`, `payment.mismatch`, `payment.canceled`, `access.granted`.
 
 ## Persistence
 
-By default `noa.ramp` keeps orders in memory (fine for dev). In production, implement the small `OrderStore` interface (5 methods) over your database and pass it as `store`:
+By default `noa.payments` keeps payments in memory and `noa.access` keeps entitlements in memory — fine for dev, but a restart loses every in-flight payment *and* everyone's access. In production, implement the small `PaymentStore` (5 methods) and `AccessStore` (4 methods) interfaces over your database:
 
 ```ts
-const noa = new NoaClient({ mercadopago: { /* ... */ }, settlement: /* ... */, store: new MyPostgresStore() });
+const noa = new NoaClient({
+  mercadopago: { /* ... */ },
+  store: new MyPostgresPaymentStore(),
+  accessStore: new MyPostgresAccessStore(),
+});
 ```
 
 ## Safety model
 
-- Webhook bodies are never trusted: the engine re-fetches the payment from the provider API before settling.
-- The paid amount must match the quoted amount (± `defaults.amountTolerance`).
-- Duplicate webhooks are idempotent — an order settles once.
-- If your settlement throws, the order stays in `"settling"`; retry with `noa.ramp!.retrySettlement(orderId)`.
+- Webhook bodies are never trusted: the engine re-reads the payment from the provider API before unlocking anything.
+- The paid amount must match what was charged (± `defaults.amountTolerance`), or nothing unlocks — a user can't buy a subscription for one cent.
+- Duplicate webhooks are idempotent — a payment grants access exactly once.
+- A payment that reaches `paid` but whose grant fails stays `paid` with no `entitlementId`, and the failure is emitted rather than thrown: the money is already taken and the webhook still has to be acknowledged, so the gap is visible and retryable with `noa.access.grant(...)` instead of making the provider retry forever.
+- The library never reads `process.env` or any config file on its own; every credential is an explicit constructor parameter.
 
 ## Standalone PIX QR codes
 
@@ -588,18 +600,18 @@ Each is a frozen const object that also works as a type (`function f(c: Chain) {
 `NoaClient` is the recommended entry point, but every piece it wires up is also a plain, independently importable class/function, for when you'd rather not go through the unified client — a library embedding just the PIX QR engine, or a service that only ever talks to one provider:
 
 ```ts
-import { NoaRamp, MercadoPagoProvider, EtherfuseClient, KoyweClient, CoinGeckoOracle, fetchStellarToml } from "noa-pay";
+import { NoaPay, AccessManager, MercadoPagoProvider, EtherfuseClient, KoyweClient, fetchStellarToml } from "noa-pay";
 ```
 
-`NoaClient` itself is a thin composition layer over exactly these — `new NoaClient({ mercadopago, settlement })` and `new NoaRamp({ providers: [new MercadoPagoProvider(mercadopago)], settlement })` end up equivalent. Everything documented above under each provider's `noa.X` still applies one-for-one to the class directly (`new MercadoPagoProvider(...)` has the exact same `createPaymentLink`/`createPixCharge`/etc. as `noa.mercadopago`).
+`NoaClient` itself is a thin composition layer over exactly these — `new NoaClient({ mercadopago })` and `new NoaPay({ providers: [new MercadoPagoProvider(mercadopago)] })` end up equivalent. Everything documented above under each provider's `noa.X` still applies one-for-one to the class directly (`new MercadoPagoProvider(...)` has the exact same `createPaymentLink`/`createPixCharge`/etc. as `noa.mercadopago`).
 
 ## Errors
 
 | Error | Meaning |
 |---|---|
 | `ProviderError` | A provider API call failed (`.provider`, `.status`, `.body`) |
-| `OracleError` | CoinGecko couldn't price the pair |
-| `SettlementError` | The crypto/fiat leg failed to move |
+| `PaymentError` | A payment couldn't be created, found or transitioned |
+| `AccessError` | An entitlement couldn't be granted, found or revoked |
 | `WebhookSignatureError` | Invalid webhook signature |
 | `NoaError` | Base class for all of the above |
 | `KoyweError` | A Koywe API call failed (`.code`, `.statusCode`) |
@@ -611,13 +623,12 @@ Every example in [`examples/`](./examples) is standalone and runnable — the sn
 
 ```
 examples/
-├── quickstart.ts                        full NoaClient + automatic settlement, one file
+├── quickstart.ts                        full NoaClient paywall, one file
 ├── all-flows.ts                         runs everything below, one after another (npm run flow:all)
 ├── mercadopago/
 │   ├── payment-link.ts                  npm run flow:mercadopago:link
 │   ├── pix.ts                           npm run flow:mercadopago:pix
-│   ├── settlement-demo.ts               npm run demo — simulated webhook → automatic USDC release
-│   ├── demo-ui.ts                       npm run demo:ui — same demo, in a local web UI
+│   ├── paywall-demo.ts                  npm run demo — simulated webhook → automatic unlock
 │   ├── confirm-order-on-return.ts       fallback for when the webhook is slow/unreachable
 │   └── webhook-server.ts                minimal Node webhook receiver
 ├── etherfuse/
@@ -633,8 +644,7 @@ examples/
 ```
 
 ```bash
-npm run demo                    # settlement demo: simulated webhook → automatic USDC release
-npm run demo:ui                 # same demo, with a local web UI at http://localhost:4000
+npm run demo                    # paywall demo: simulated webhook → automatic unlock
 npm run flow:mercadopago:link   # Mercado Pago payment link
 npm run flow:mercadopago:pix    # Mercado Pago PIX (needs a real production BRL account)
 npm run flow                    # Etherfuse, every supported chain

@@ -1,38 +1,36 @@
 {
   "name": "noa-pay",
   "version": "0.1.0",
-  "description": "Provider-agnostic crypto onramp/offramp toolkit for Latin America: Mercado Pago QR & payment links, PIX, SPEI, Koywe and Etherfuse anchors to USDC on Stellar, composable SEP-1/10/24 helpers, CoinGecko pricing with configurable spread, automatic USDC settlement, and signed webhooks. TypeScript, isomorphic (Node >= 18 and browsers).",
+  "description": "Provider-agnostic paywall adapter for Latin America: build a charge on Mercado Pago (QR, payment links, PIX, SPEI) or your own rail, confirm it from a verified webhook, and unlock the content it paid for with built-in entitlements. TypeScript, isomorphic (Node >= 18 and browsers).",
   "keywords": [
-    "onramp",
-    "offramp",
+    "paywall",
+    "payments",
+    "access-control",
+    "entitlements",
     "mercadopago",
     "pix",
     "spei",
-    "usdc",
-    "stablecoin",
-    "coingecko",
     "qr",
-    "payments",
+    "checkout",
     "webhooks",
     "latam",
+    "subscriptions",
     "etherfuse",
     "koywe",
     "abroad",
     "breb",
-    "stellar",
-    "sep-24",
-    "sep-10"
+    "stellar"
   ],
   "license": "MIT",
   "author": "NOA Pay",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/itesobv/NOA-Pay.git"
+    "url": "git+https://github.com/Antony27c/NOA-Pay.git"
   },
   "bugs": {
-    "url": "https://github.com/itesobv/NOA-Pay/issues"
+    "url": "https://github.com/Antony27c/NOA-Pay/issues"
   },
-  "homepage": "https://github.com/itesobv/NOA-Pay#readme",
+  "homepage": "https://github.com/Antony27c/NOA-Pay#readme",
   "publishConfig": {
     "access": "public"
   },
@@ -87,9 +85,7 @@
     "flow:koywe": "tsx examples/koywe/full-flow.ts",
     "flow:sep": "tsx examples/sep/full-flow.ts",
     "flow:all": "tsx examples/all-flows.ts",
-    "demo": "tsx examples/mercadopago/settlement-demo.ts",
-    "demo:ui": "tsx examples/mercadopago/demo-ui.tsx --env=test",
-    "demo:ui:prod": "tsx examples/mercadopago/demo-ui.tsx --env=production",
+    "demo": "tsx examples/mercadopago/paywall-demo.ts",
     "prepublishOnly": "npm run typecheck && npm run build && npm run test"
   },
   "dependencies": {

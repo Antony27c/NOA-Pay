@@ -1,17 +1,8 @@
 # noa-pay
 
-Toolkit de onramp/offramp cripto para a América Latina. Receba em moeda local com trilhos de pagamento regionais (QR e links de pagamento do Mercado Pago, PIX, SPEI) e libere stablecoins automaticamente, com preço do CoinGecko mais o seu próprio spread.
+Adaptador de paywall para a América Latina. Cobre com trilhos de pagamento regionais (QR e links de pagamento do Mercado Pago, PIX, SPEI, ou o seu próprio provedor), confirme o pagamento a partir de um webhook verificado e libere o conteúdo que foi pago — com permissões, expiração e revogação inclusos.
 
-**Documentação em outros idiomas:** [English](../README.md) · [Español](./README.es.md)
-
-## Recursos
-
-- **Agnóstico de provedor** — um único motor, provedores regionais plugáveis (Mercado Pago incluído, PIX/SPEI via Etherfuse, ou escreva o seu).
-- **Onramp automático** — gere um QR ou link de pagamento; quando o pagamento é aprovado, o motor libera USDC (ou qualquer ativo) para a carteira do usuário.
-- **Offramp automático** — cote cripto → fiat e pague através do provedor.
-- **Preço do CoinGecko com spread** — a cotação e o seu spread são travados na criação do pagamento.
-- **Webhooks nos dois sentidos** — consome webhooks do provedor automaticamente (com verificação de assinatura) e emite seus próprios webhooks assinados.
-- **TypeScript, sem dependências pesadas** — Node ≥ 18. A biblioteca nunca toca em chaves privadas; o envio de cripto é seu.
+> Esta é uma versão resumida. A documentação completa está no [README em inglês](../README.md).
 
 ## Instalação
 
@@ -19,58 +10,56 @@ Toolkit de onramp/offramp cripto para a América Latina. Receba em moeda local c
 npm install noa-pay
 ```
 
-## Teste localmente (sem credenciais)
+Node ≥ 18, ESM e CJS, tipos de TypeScript inclusos. Sem SDKs de provedores: tudo fala REST com `fetch`.
 
-O repositório inclui um simulador do Mercado Pago para executar cada ação offline:
+## Recursos
+
+- **Um único cliente** — `NoaClient` conecta Mercado Pago, o motor de paywall, o controle de acesso, Etherfuse, Koywe e os helpers SEP a partir de um único objeto de configuração.
+- **Cobrar → confirmar → liberar** — gere um QR ou link de pagamento; quando o pagamento é confirmado, o motor o verifica e concede o acesso automaticamente.
+- **Controle de acesso de verdade** — permissões com expiração, renovação antecipada que acumula, revogação, e um `check` que diz *por que* o acesso foi negado.
+- **Nunca confia no corpo do webhook** — verifica a assinatura, relê o pagamento na API do provedor e concilia o valor antes de liberar qualquer coisa. Duplicatas são idempotentes.
+- **Webhooks nos dois sentidos** — consome os do provedor e emite os seus, assinados.
+
+## Teste local (sem credenciais)
 
 ```bash
-npm run demo      # runner de console: quote → link → QR → webhook → liberação automática de USDC → offramp
-npm run demo:ui   # playground web em http://localhost:4000 com um botão por ação
+npm run demo   # link → QR → webhook assinado → liberação automática → expiração, renovação, revogação
 ```
 
-## Início rápido: vender USDC via Mercado Pago
+Usa um simulador local do Mercado Pago: simula um pagamento aprovado e monta uma **requisição de webhook assinada com o mesmo esquema HMAC que o Mercado Pago real usa**. Tudo depois da camada HTTP é o pipeline de produção.
+
+## Uso
 
 ```ts
-import { NoaRamp, CoinGeckoOracle, MercadoPagoProvider } from "noa-pay";
+import { NoaClient, FiatCurrency } from "noa-pay";
 
-const ramp = new NoaRamp({
-  providers: [
-    new MercadoPagoProvider({
-      accessToken: process.env.MP_ACCESS_TOKEN,
-      webhookSecret: process.env.MP_WEBHOOK_SECRET,
-      notificationUrl: "https://meuapp.com/webhooks/mercadopago",
-    }),
-  ],
-  oracle: new CoinGeckoOracle(),
-  // Seu código que envia a cripto. Chamado automaticamente após o pagamento.
-  settlement: async ({ wallet, amount, asset }) => {
-    const txId = await minhaCarteira.transfer(asset, amount, wallet);
-    return { txId };
+const noa = new NoaClient({
+  mercadopago: {
+    accessToken: "SEU_ACCESS_TOKEN_DO_MERCADO_PAGO",
+    sandbox: true, // explícito de propósito: nunca inferido do formato do token
   },
+  defaults: { accessDuration: 30 * 24 * 60 * 60 * 1000 }, // 30 dias
 });
 
-// 1. Crie o pagamento. Cotação + spread são travados aqui.
-const order = await ramp.onramp({
+// 1. Crie o pagamento. `subject` é quem paga, `resource` é o que ele libera.
+const payment = await noa.payments!.createPayment({
   provider: "mercadopago",
-  amount: 500,            // BRL que o usuário vai pagar
-  currency: "BRL",
-  asset: "USDC",
-  spread: 0.02,           // sua margem de 2% sobre o CoinGecko
-  wallet: "CARTEIRA_DO_USUARIO",
-  method: "qr",           // PIX QR para BRL
-  payer: { email: "usuario@exemplo.com.br" },
+  amount: 100,
+  currency: FiatCurrency.BRL,
+  subject: user.id,
+  resource: "artigo-42",
+  method: "qr", // PIX
+  description: "Liberar: A matéria completa",
 });
 
-console.log(order.charge.qr);          // "copia e cola" PIX
-console.log(order.charge.qrBase64);    // PNG base64 pronto para <img>
-console.log(order.quote.cryptoAmount); // USDC que o usuário vai receber
+console.log(payment.charge.qr); // copia e cola do PIX
 ```
 
 ```ts
-// 2. Receba o webhook do Mercado Pago. Pronto — o motor verifica a
-// assinatura, confere o valor pago e chama o seu settlement.
+// 2. Receba o webhook do Mercado Pago. É isso: o motor verifica a assinatura,
+// relê o pagamento, confere o valor e libera o acesso.
 app.post("/webhooks/mercadopago", express.json(), async (req, res) => {
-  const result = await ramp.handleWebhook("mercadopago", {
+  const result = await noa.payments!.handleWebhook("mercadopago", {
     body: req.body,
     headers: req.headers,
     url: req.url,
@@ -80,245 +69,121 @@ app.post("/webhooks/mercadopago", express.json(), async (req, res) => {
 ```
 
 ```ts
-// 3. Opcional: escute os eventos.
-ramp.on("payment:approved", (order) => console.log("pago", order.id));
-ramp.on("settlement:released", (order, { txId }) => console.log("USDC enviado", txId));
-ramp.on("order:completed", (order) => console.log("concluído", order.id));
-```
-
-## Como a cotação funciona
-
-Ao criar um pagamento, o motor consulta o CoinGecko e aplica o seu spread **naquele momento**:
-
-| | Taxa efetiva | Exemplo (taxa 5.00, spread 2%) |
-|---|---|---|
-| Onramp | `rate * (1 + spread)` | o usuário paga R$ 5,10 por USDC |
-| Offramp | `rate * (1 - spread)` | o usuário recebe R$ 4,90 por USDC |
-
-O detalhamento completo fica salvo na ordem:
-
-```ts
-order.quote;
-// { asset: "USDC", currency: "BRL", rate: 5.0, spread: 0.02,
-//   effectiveRate: 5.1, fiatAmount: 500, cryptoAmount: 98.039216, quotedAt: ... }
-```
-
-Também dá para cotar sem criar uma ordem:
-
-```ts
-const quote = await ramp.quote({ direction: "onramp", currency: "BRL", amount: 500, spread: 0.02 });
-```
-
-## Offramp: recomprar USDC e pagar em fiat
-
-```ts
-const order = await ramp.offramp({
-  provider: "mercadopago",
-  cryptoAmount: 100,               // USDC que o usuário envia para você
-  currency: "BRL",
-  spread: 0.02,
-  destination: { email: "usuario@exemplo.com.br" },
-});
-
-// Mostre ao usuário a sua carteira de tesouraria; quando o USDC chegar:
-await ramp.confirmCryptoReceived(order.id, { txId: "..." });
-// → o motor paga o fiat via provedor automaticamente.
-// Se o provedor não suportar payouts, o evento "payout:required" é emitido
-// para você resolver do seu jeito e depois chamar ramp.confirmPayoutSent(order.id).
-```
-
-## Métodos de pagamento por região
-
-O `MercadoPagoProvider` cobre AR, BR, MX, CL, CO, PE, UY (ARS, BRL, MXN, CLP, COP, PEN, UYU):
-
-| `method` | O que você recebe |
-|---|---|
-| `"link"` | Link de pagamento do Checkout Pro (`order.charge.link`) |
-| `"qr"` (BRL) | QR PIX: string EMV (`order.charge.qr`) + PNG base64 (`order.charge.qrBase64`) |
-| `"qr"` (com `qrPos`) | QR dinâmico in-store do Mercado Pago |
-| `"auto"` | Melhor método para a moeda (padrão) |
-
-Qualquer outro trilho pode ser plugado com `createCustomProvider` (veja abaixo) ou implementando a interface `PaymentProvider` diretamente.
-
-## Sandbox do Mercado Pago
-
-Passe um access token `TEST-...` e o provedor entra em modo sandbox automaticamente (ou force com `sandbox: true`): os links de pagamento usam `sandbox_init_point`, então todo o fluxo pode ser testado com [usuários e cartões de teste](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro/additional-content/your-integrations/test/accounts) antes de ir para produção.
-
-```ts
-const mp = new MercadoPagoProvider({
-  accessToken: process.env.MP_TEST_ACCESS_TOKEN, // "TEST-..." → mp.sandbox === true
-  webhookSecret: process.env.MP_WEBHOOK_SECRET,
+// 3. Proteja o conteúdo.
+app.get("/artigos/:id", async (req, res) => {
+  if (!(await noa.hasAccess(req.user.id, req.params.id))) return res.sendStatus(402);
+  res.send(artigo);
 });
 ```
 
-Para testar webhooks sem expor uma URL pública, gere uma notificação assinada de um pagamento sandbox e passe direto ao motor — exercita o pipeline real (verificação de assinatura → parse → re-consulta à API → settlement):
+**Se o webhook não chegar** (entrega lenta, ou um servidor de desenvolvimento que o Mercado Pago não alcança), `confirmPayment` relê o pagamento no provedor e aplica a mesma conciliação. É seguro chamar várias vezes: um pagamento que já liberou acesso retorna `duplicate` e não concede nada duas vezes.
 
 ```ts
-const request = await mp.buildTestWebhook(paymentId); // assinado exatamente como o Mercado Pago faria
-const result = await ramp.handleWebhook("mercadopago", request);
-// → { ok: true, outcome: "settled", orderId: "..." }
+const result = await noa.payments!.confirmPayment(payment.id);
 ```
 
-## Provedores custom
+## Acesso, expiração e revogação
 
-Transforme qualquer API de pagamentos em um provedor completo — links de pagamento, QRs, normalização de status e webhooks incluídos — sem implementar `PaymentProvider` na mão. Você fornece as chamadas cruas à sua API; as respostas são adaptadas ao formato Noa automaticamente:
+As permissões ficam em `noa.access` e usam os seus próprios ids. Não é preciso ter um pagamento: conceda acesso direto para cortesias, testes gratuitos ou migração de clientes existentes.
 
 ```ts
-import { createCustomProvider } from "noa-pay";
+// Liberação permanente (uma compra única que não expira).
+await noa.access.grant({ subject: user.id, resource: "artigo-42" });
+
+// Com prazo.
+await noa.access.grant({ subject: user.id, resource: "plano-pro", duration: 30 * DIA });
+
+// Renovar antes do fim ACUMULA sobre o tempo já pago, em vez de descartá-lo.
+await noa.access.grant({ subject: user.id, resource: "plano-pro", duration: 30 * DIA, extend: true });
+
+// Reembolso, chargeback, abuso. O registro é mantido com `revokedAt`, não apagado.
+await noa.access.revoke(entitlement.id);
+```
+
+`check` diz *por que* foi negado, para que "sua assinatura expirou" e "isto é conteúdo pago" não virem o mesmo 402:
+
+```ts
+const { allowed, reason, entitlement } = await noa.checkAccess(user.id, "plano-pro");
+// reason: "not_granted" | "expired" | "revoked"
+```
+
+Pagamentos confirmados pelo motor concedem com `extend: true` automaticamente.
+
+## Trilhos cripto
+
+Etherfuse, Koywe e Abroad vêm inclusos, mas são **rampas cripto, não processadores de pagamento**: a cobrança deles é inseparável de uma compra de cripto. Eles mesmos cotam, exigem uma carteira de destino, e o dinheiro chega *nessa carteira*, não numa conta de comerciante. Para uma cobrança de paywall comum use Mercado Pago ou o seu próprio trilho com `CustomProvider`.
+
+```ts
+const payment = await noa.payments!.createPayment({
+  provider: "abroad",
+  amount: 100,
+  currency: FiatCurrency.BRL,
+  crypto: { destinationAddress: "ENDERECO_STELLAR_DO_USUARIO", asset: Asset.USDC },
+});
+```
+
+`spread` é sempre `0`: o trilho cota um preço único e esta biblioteca não adiciona nada por cima. Não há nenhum oráculo de preços.
+
+## Provedores próprios
+
+Qualquer gateway se conecta com `createCustomProvider` — você passa suas chamadas HTTP e como verificar o webhook dele:
+
+```ts
+import { createCustomProvider, NoaClient } from "noa-pay";
 
 const acme = createCustomProvider({
   name: "acme",
   currencies: ["BRL"],
-
-  // Chamadas cruas à sua API — retorne a resposta como está.
-  createCharge: (req) => acmeApi.post("/charges", { amount: req.amount, ref: req.reference }),
-  getCharge: (id) => acmeApi.get(`/charges/${id}`),
-  createPayout: (req) => acmeApi.post("/payouts", req), // opcional
-
-  // Mapeie status do provedor para: pending | approved | rejected | refunded | canceled | expired.
-  // Há uma tabela de aliases embutida ("paid"/"succeeded" → approved, ...); status
-  // desconhecidos resolvem para "pending" — nunca para uma aprovação falsa.
-  statusMap: { beleza: "approved" },
-
-  // Webhooks: HMAC-SHA256 de fábrica, ou traga seu próprio verify/parse.
-  webhook: {
-    hmac: { secret: process.env.ACME_WEBHOOK_SECRET, header: "x-acme-signature" },
-    chargeIdPaths: ["data.id"], // onde mora o id do pagamento (este é o padrão)
-  },
+  createCharge: async (request) => /* seu POST */,
+  getCharge: async (id) => /* seu GET */,
+  webhook: { hmac: { secret: "SEU_SEGREDO", header: "x-acme-signature" } },
 });
 
-const ramp = new NoaRamp({ providers: [acme], /* ... */ });
+const noa = new NoaClient({ customProviders: [acme] });
 ```
 
-Os campos comuns de resposta (`checkout_url`, `init_point`, `payment_url`, `qr_code`, `qr_code_base64`, `transaction_amount`, `external_reference`, objetos aninhados `data`/`payment`...) são auto-mapeados. Para formatos incomuns, assuma controle total com `adapt`:
+## Emitir seus próprios webhooks
 
 ```ts
-createCustomProvider({
-  // ...
-  adapt: {
-    charge: (raw) => ({ id: raw.tx.id, link: raw.tx.hosted_page }),
-    chargeState: (raw) => ({ status: raw.tx.phase, amount: raw.tx.cents / 100 }),
-  },
+const noa = new NoaClient({
+  mercadopago: { /* ... */ },
+  webhooks: { endpoints: [{ url: "https://meuapp.com/hooks/noa", secret: "SEU_SEGREDO" }] },
 });
 ```
 
-O que os adaptadores retornam ainda é normalizado e validado (uma cobrança sem link/QR/depósito falha rápido na criação), então `ramp.handleWebhook` e `order.charge.link` se comportam de forma idêntica entre provedores embutidos e custom.
+Cada entrega é assinada (`x-noa-signature: t=...,v1=...`). Verifique do outro lado com `verifyNoaSignature(rawBody, header, secret)`.
 
-## Emitindo seus próprios webhooks
-
-Receba notificações no(s) seu(s) backend(s) sempre que uma ordem avançar:
-
-```ts
-const ramp = new NoaRamp({
-  // ...
-  webhooks: {
-    endpoints: [{ url: "https://meuapp.com/hooks/noa", secret: process.env.HOOK_SECRET }],
-  },
-});
-```
-
-Cada entrega é assinada (`x-noa-signature: t=...,v1=...`). Verifique no destino:
-
-```ts
-import { verifyNoaSignature } from "noa-pay";
-
-const ok = await verifyNoaSignature(rawBody, req.get("x-noa-signature"), secret);
-```
-
-Eventos: `order.created`, `payment.approved`, `payment.rejected`, `payment.mismatch`, `settlement.released`, `settlement.failed`, `payout.required`, `order.completed`.
+Eventos: `payment.created`, `payment.paid`, `payment.rejected`, `payment.mismatch`, `payment.canceled`, `access.granted`.
 
 ## Persistência
 
-Por padrão as ordens vivem em memória (bom para desenvolvimento). Em produção, implemente a interface `OrderStore` (5 métodos) sobre o seu banco de dados e passe como `store`.
+Por padrão os pagamentos e as permissões ficam em memória (ok para desenvolvimento, mas um restart perde tudo e todos os usuários perdem o que compraram). Em produção implemente `PaymentStore` (5 métodos) e `AccessStore` (4 métodos) sobre o seu banco:
+
+```ts
+const noa = new NoaClient({
+  mercadopago: { /* ... */ },
+  store: new MeuPaymentStore(),
+  accessStore: new MeuAccessStore(),
+});
+```
 
 ## Modelo de segurança
 
-- O corpo do webhook nunca é confiável: o motor reconsulta o pagamento na API do provedor antes de liquidar.
-- O valor pago deve bater com o cotado (± `defaults.amountTolerance`).
-- Webhooks duplicados são idempotentes — uma ordem é liquidada uma única vez.
-- Se o seu settlement falhar, a ordem fica em `"settling"`; tente de novo com `ramp.retrySettlement(orderId)`.
+- O corpo do webhook nunca é confiável: o motor relê o pagamento na API do provedor antes de liberar qualquer coisa.
+- O valor pago precisa bater com o que foi cobrado (± `defaults.amountTolerance`), ou nada é liberado.
+- Webhooks duplicados são idempotentes: um pagamento concede acesso exatamente uma vez.
+- Um pagamento que chega a `paid` mas cuja permissão falha permanece `paid` sem `entitlementId`, e o erro é emitido em vez de lançado: o dinheiro já foi cobrado e o webhook ainda precisa ser respondido. A lacuna fica visível e é retentável com `noa.access.grant(...)`.
+- A biblioteca nunca lê `process.env` nem nenhum arquivo de configuração por conta própria: cada credencial é um parâmetro explícito do construtor.
 
-## QR PIX standalone
+## Erros
 
-Gere e interprete BR Codes PIX (EMV "copia e cola") sem nenhuma API:
-
-```ts
-import { Pix } from "noa-pay";
-
-const qr = Pix.create({
-  pixKey: "cobranca@minhaempresa.com.br",
-  merchantName: "Minha Empresa",
-  merchantCity: "Sao Paulo",
-  amount: 99.9,
-});
-
-await qr.toDataURL(); // PNG data URL para <img src>
-qr.toString();        // payload "copia e cola"
-Pix.parse("00020126..."); // decodificar + validar qualquer BR Code
-```
-
-## Cliente Etherfuse (API de ramp PIX/SPEI)
-
-O pacote também inclui um cliente completo para a API de ramp da [Etherfuse](https://docs.etherfuse.com) (BRL·PIX e MXN·SPEI contra Solana, Stellar, Base, Polygon):
-
-```ts
-import { EtherfuseClient } from "noa-pay";
-
-const client = new EtherfuseClient({ apiKey: process.env.ETHERFUSE_API_KEY, environment: "sandbox" });
-```
-
-A verificação de webhooks da Etherfuse (somente Node) vive no subpath `noa-pay/webhooks`. Veja a pasta [examples](../examples) para fluxos completos.
-
-## Cliente Koywe (ARS/CLP/MXN/COP/PEN/BRL ↔ USDC em Stellar)
-
-Cliente sem dependências para a API de ramp da [Koywe](https://docs-crypto.koywe.com). Diferente dos `PaymentProvider` acima (que só cobram fiat — a perna cripto é seu próprio `settlement`), a Koywe entrega USDC diretamente para um endereço Stellar como parte da ordem, então é exposta como um cliente standalone, assim como o `EtherfuseClient`:
-
-```ts
-import { KoyweClient } from "noa-pay";
-
-const koywe = new KoyweClient({
-  clientId: process.env.KOYWE_CLIENT_ID,
-  secret: process.env.KOYWE_SECRET,
-  baseUrl: process.env.KOYWE_BASE_URL, // https://api-sandbox.koywe.com em sandbox
-  usdcIssuer: process.env.PUBLIC_USDC_ISSUER,
-});
-
-// Onramp: ARS -> USDC em Stellar
-const providers = await koywe.getPaymentProviders("ARS"); // WIREAR (CVU), QRI-AR (QR)...
-providers[0].deposit?.cvu; // WIREAR: CVU/alias — estático por método de pagamento, leia antes de criar a ordem
-const quote = await koywe.getQuote({ ramp: "onramp", fiatCurrency: "ARS", amount: "10000", paymentMethodId: providers[0].id });
-const order = await koywe.createOnRampOrder({ quoteId: quote.id, stellarAddress: "ENDERECO_STELLAR_DO_USUARIO" });
-
-order.interactiveUrl;    // URL de checkout/status, retornada para qualquer rail (WIREAR, QRI, Khipu...)
-
-// Offramp: o usuário envia USDC para o endereço de depósito da conta:
-const depositAddress = await koywe.getClientAddress();
-```
-
-Endereços Stellar são validados localmente (`StrKey` implementado do zero — sem depender de `@stellar/stellar-sdk`) antes de chegar à API. Consulte ordens com `koywe.getOrder(id)` (ou `getOrderByExternalId` após um redirect hospedado); o KYC delegado vive em `createAccount` + `checkAccount`.
-
-## SEP-1 / SEP-10 / SEP-24 — qualquer anchor compatível com SEP
-
-Funções componíveis e agnósticas de framework para as Stellar Ecosystem Proposals que cobrem descoberta → autenticação → o fluxo hospedado de depósito/saque. Não estão presas à Koywe nem à Etherfuse — aponte para o domínio de qualquer anchor (um [test anchor](https://testanchor.stellar.org) de referência, ou outro):
-
-```ts
-import { fetchStellarToml, authenticateSep10, startDeposit, getSep24Transaction } from "noa-pay";
-
-const toml = await fetchStellarToml("testanchor.stellar.org"); // SEP-1: descoberta
-
-// SEP-10: a biblioteca nunca toca chaves privadas — traga seu próprio signer.
-const jwt = await authenticateSep10({
-  webAuthEndpoint: toml.WEB_AUTH_ENDPOINT,
-  account: "ENDERECO_STELLAR_DO_USUARIO",
-  sign: (challengeXdr, networkPassphrase) => minhaWallet.signTransaction(challengeXdr, networkPassphrase),
-});
-
-// SEP-24: inicia o depósito, abre `url` para o KYC/valor hospedado, e consulta o status.
-const { url, id } = await startDeposit({ transferServer: toml.TRANSFER_SERVER_SEP0024, jwt, assetCode: "USDC", account: "ENDERECO_STELLAR_DO_USUARIO" });
-const tx = await getSep24Transaction({ transferServer: toml.TRANSFER_SERVER_SEP0024, jwt, id });
-```
-
-`startWithdraw` espelha `startDeposit` para a direção Stellar → fiat. Isso cobre SEP-1/10/24 (descoberta, autenticação e o fluxo interativo que a maioria dos anchors e wallets usa) — SEP-6/12/31/38 (transferências programáticas, KYC dedicado, pagamentos fiat diretos e cotações) ainda não estão implementados.
+| Erro | Significado |
+|---|---|
+| `ProviderError` | Uma chamada à API de um provedor falhou (`.provider`, `.status`, `.body`) |
+| `PaymentError` | Não foi possível criar, encontrar ou transicionar um pagamento |
+| `AccessError` | Não foi possível conceder, encontrar ou revogar uma permissão |
+| `WebhookSignatureError` | Assinatura de webhook inválida |
+| `NoaError` | Classe base de todos os anteriores |
 
 ## Licença
 

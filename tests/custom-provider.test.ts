@@ -2,7 +2,7 @@
 
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { NoaRamp } from "@/core/NoaRamp";
+import { NoaPay } from "@/core/NoaPay";
 import { createCustomProvider } from "@/providers/custom/CustomProvider";
 
 const noopCharges = {
@@ -258,8 +258,8 @@ describe("CustomProvider payouts", () => {
   });
 });
 
-describe("CustomProvider inside NoaRamp (end to end)", () => {
-  it("runs the full onramp: charge → webhook → verify → fetch → settle", async () => {
+describe("CustomProvider inside NoaPay (end to end)", () => {
+  it("runs the full paywall flow: charge → webhook → verify → fetch → unlock", async () => {
     // Fake "provider API": one charge that flips to paid.
     const payments = new Map<string, { status: string; amount: number; reference: string }>();
 
@@ -287,40 +287,34 @@ describe("CustomProvider inside NoaRamp (end to end)", () => {
       webhook: { hmac: { secret: "s3cret", header: "x-acme-signature" } },
     });
 
-    const released: string[] = [];
-    const ramp = new NoaRamp({
-      providers: [provider],
-      oracle: { getRate: async () => 1000 },
-      settlement: async ({ order }) => {
-        released.push(order.id);
-        return { txId: "0xdeadbeef" };
-      },
-    });
+    const pay = new NoaPay({ providers: [provider] });
 
-    const order = await ramp.onramp({
+    const payment = await pay.createPayment({
       provider: "acme",
       amount: 50000,
       currency: "ARS",
-      wallet: "WALLET",
+      subject: "user-1",
+      resource: "article-42",
     });
-    expect(order.charge?.link).toBe("https://pay.acme.test/pay_1");
+    expect(payment.charge?.link).toBe("https://pay.acme.test/pay_1");
+    expect(await pay.hasAccess("user-1", "article-42")).toBe(false);
 
     // The user pays; the provider notifies us.
     payments.get("pay_1")!.status = "paid";
     const body = JSON.stringify({ event: "payment.updated", data: { id: "pay_1" } });
     const signature = createHmac("sha256", "s3cret").update(body).digest("hex");
 
-    const result = await ramp.handleWebhook("acme", {
+    const result = await pay.handleWebhook("acme", {
       body,
       headers: { "x-acme-signature": signature },
     });
 
-    expect(result).toMatchObject({ ok: true, outcome: "settled", orderId: order.id });
-    expect(released).toEqual([order.id]);
-    expect((await ramp.getOrder(order.id))?.status).toBe("completed");
+    expect(result).toMatchObject({ ok: true, outcome: "paid", paymentId: payment.id });
+    expect((await pay.getPayment(payment.id))?.status).toBe("paid");
+    expect(await pay.hasAccess("user-1", "article-42")).toBe(true);
 
     // A tampered webhook is rejected before touching anything.
-    const tampered = await ramp.handleWebhook("acme", {
+    const tampered = await pay.handleWebhook("acme", {
       body: body.replace("pay_1", "pay_2"),
       headers: { "x-acme-signature": signature },
     });

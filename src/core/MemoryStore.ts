@@ -1,50 +1,52 @@
 /**
- * Default in-memory order store. Good for development and tests; use a
- * database-backed `OrderStore` implementation in production.
+ * Default in-memory payment store. Good for development and tests; use a
+ * database-backed `PaymentStore` in production — a restart otherwise loses
+ * every in-flight payment, and a webhook arriving after it can no longer be
+ * matched to anything.
  */
 
-import type { OrderStore, RampOrderData } from "@/core/types";
+import type { PaymentData, PaymentStore } from "@/core/types";
 
-export class MemoryStore implements OrderStore {
+export class MemoryStore implements PaymentStore {
   // Cloned on every read/write so callers can't mutate our internal state
   // through the object references they get back.
-  #orders = new Map<string, RampOrderData>();
+  #payments = new Map<string, PaymentData>();
 
-  /** Insert or overwrite an order by id. */
-  async save(order: RampOrderData): Promise<void> {
-    this.#orders.set(order.id, { ...order });
+  /** Insert or overwrite a payment by id. */
+  async save(payment: PaymentData): Promise<void> {
+    this.#payments.set(payment.id, { ...payment });
   }
 
-  /** Look up an order by its engine-generated id. `null` if it doesn't exist. */
-  async get(id: string): Promise<RampOrderData | null> {
-    const order = this.#orders.get(id);
-    return order ? { ...order } : null;
+  /** Look up a payment by its engine-generated id. `null` if it doesn't exist. */
+  async get(id: string): Promise<PaymentData | null> {
+    const payment = this.#payments.get(id);
+    return payment ? { ...payment } : null;
   }
 
   /**
-   * Look up an order by the provider's charge id — needed when a webhook
-   * only carries the payment id, not our order id. Linear scan: fine for
-   * dev/tests, a database-backed store should index this column.
+   * Look up a payment by the provider's charge id — needed when a webhook
+   * only carries the provider's own id. Linear scan: fine for dev/tests, a
+   * database-backed store should index this column.
    */
-  async findByChargeId(provider: string, chargeId: string): Promise<RampOrderData | null> {
-    for (const order of this.#orders.values()) {
-      if (order.provider !== provider) continue;
-      if (order.chargeId === chargeId || order.charge?.id === chargeId) return { ...order };
+  async findByChargeId(provider: string, chargeId: string): Promise<PaymentData | null> {
+    for (const payment of this.#payments.values()) {
+      if (payment.provider !== provider) continue;
+      if (payment.chargeId === chargeId || payment.charge?.id === chargeId) return { ...payment };
     }
     return null;
   }
 
-  /** Merge `patch` into the stored order, bumping `updatedAt`. `null` if the order doesn't exist. */
-  async update(id: string, patch: Partial<RampOrderData>): Promise<RampOrderData | null> {
-    const current = this.#orders.get(id);
+  /** Merge `patch` into the stored payment, bumping `updatedAt`. `null` if it doesn't exist. */
+  async update(id: string, patch: Partial<PaymentData>): Promise<PaymentData | null> {
+    const current = this.#payments.get(id);
     if (!current) return null;
     const next = { ...current, ...patch, id, updatedAt: Date.now() };
-    this.#orders.set(id, next);
+    this.#payments.set(id, next);
     return { ...next };
   }
 
-  /** All stored orders. Dev/debug only — a real store should paginate/filter instead. */
-  async list(): Promise<RampOrderData[]> {
-    return [...this.#orders.values()].map((order) => ({ ...order }));
+  /** All stored payments. Dev/debug only — a real store should paginate/filter instead. */
+  async list(): Promise<PaymentData[]> {
+    return [...this.#payments.values()].map((payment) => ({ ...payment }));
   }
 }

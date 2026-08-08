@@ -1,14 +1,13 @@
 /**
- * noa-pay — provider-agnostic crypto onramp/offramp toolkit for
- * Latin America: regional payment rails (Mercado Pago, PIX, SPEI), a
- * CoinGecko rate oracle with configurable spread, automatic settlement,
- * and a webhook system.
+ * noa-pay — provider-agnostic paywall adapter: build a charge on a regional
+ * payment rail (Mercado Pago, PIX, SPEI, or your own), confirm it from the
+ * provider's webhook, and unlock the content it paid for.
  *
  * Isomorphic entry: works in the backend (Node >= 18) and the browser.
  * Node-only webhook verification lives in `noa-pay/webhooks`.
  */
 
-// Unified client (single entry point: ramp + Etherfuse + Koywe + SEP helpers)
+// Unified client (single entry point: paywall engine + Etherfuse + Koywe + SEP helpers)
 export { NoaClient } from "@/core/NoaClient";
 export type {
   NoaClientOptions,
@@ -18,29 +17,36 @@ export type {
   UnifiedPaymentResult,
 } from "@/core/NoaClient";
 
-// Core engine (provider-agnostic onramp/offramp)
-export { NoaRamp } from "@/core/NoaRamp";
+// Core engine (provider-agnostic payments + access)
+export { NoaPay } from "@/core/NoaPay";
 export type {
-  NoaRampOptions,
-  OnrampParams,
-  OfframpParams,
-  RampEvents,
+  NoaPayOptions,
+  CreatePaymentParams,
+  PaywallEvents,
   WebhookHandleResult,
-} from "@/core/NoaRamp";
+} from "@/core/NoaPay";
 export { MemoryStore } from "@/core/MemoryStore";
 export {
   NoaError,
   ProviderError,
-  OracleError,
-  SettlementError,
+  PaymentError,
+  AccessError,
   WebhookSignatureError,
 } from "@/core/errors";
 export { hmacSha256Hex, timingSafeEqualStr } from "@/core/signature";
+export { TERMINAL_PAYMENT_STATUSES } from "@/core/types";
 export type * from "@/core/types";
 
-// Rate oracles
-export { CoinGeckoOracle, applySpread } from "@/oracles/CoinGeckoOracle";
-export type { CoinGeckoOracleOptions } from "@/oracles/CoinGeckoOracle";
+// Access control (entitlements — the paywall half)
+export { AccessManager, MemoryAccessStore } from "@/access";
+export type {
+  AccessCheck,
+  AccessDenialReason,
+  AccessManagerOptions,
+  AccessStore,
+  Entitlement,
+  GrantParams,
+} from "@/access";
 
 // Payment providers
 export { MercadoPagoProvider } from "@/providers/mercadopago/MercadoPagoProvider";

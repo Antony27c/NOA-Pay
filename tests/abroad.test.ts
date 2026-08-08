@@ -1,23 +1,16 @@
 /**
- * Tests for AbroadProvider and the provider-priced quoting path it exercises
- * in NoaRamp.
+ * Tests for AbroadProvider and the crypto-rail path it exercises in NoaPay.
  *
  * All against a mock fetch — never the live API. Abroad has no sandbox, so a
  * test that talked to it for real would mint genuine PIX charges.
  */
 
 import { describe, expect, it } from "vitest";
-import { NoaRamp } from "@/core/NoaRamp";
+import { NoaPay } from "@/core/NoaPay";
 import { AbroadProvider } from "@/providers/abroad/AbroadProvider";
 import { AbroadKycRequiredError, AbroadQuoteError } from "@/client/abroad/errors";
+import type { ProviderQuote, QuoteBreakdown } from "@/core/types";
 import { createMockFetch } from "./helpers/mockFetch";
-
-/** An oracle that must never be consulted for a provider-priced rail — calling it fails the test. */
-const forbiddenOracle = {
-  getRate: async () => {
-    throw new Error("the oracle must not be used to price a provider that quotes its own orders");
-  },
-};
 
 const ONRAMP_QUOTE = {
   quote_id: "q-onramp-1",
@@ -41,25 +34,42 @@ function provider(rules: Parameters<typeof createMockFetch>[0], options?: { name
   };
 }
 
-describe("AbroadProvider quoting", () => {
-  it("prices an onramp from the fiat side and reports the provider's own fee", async () => {
-    const { abroad, mock } = provider([{ route: "POST /quote/onramp", response: ONRAMP_QUOTE }]);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
+/**
+ * The `QuoteBreakdown` the engine would have frozen from a `ProviderQuote`.
+ * Offramp never goes through `NoaPay` (the paywall engine only collects), so
+ * the outbound tests below build it the same way and call the provider directly.
+ */
+function toBreakdown(quote: ProviderQuote, currency: string): QuoteBreakdown {
+  const rate = quote.fiatAmount / quote.cryptoAmount;
+  return {
+    asset: "USDC",
+    currency,
+    rate,
+    spread: 0,
+    effectiveRate: rate,
+    fiatAmount: quote.fiatAmount,
+    cryptoAmount: quote.cryptoAmount,
+    quotedAt: Date.now(),
+    provider: "abroad",
+    providerQuoteId: quote.quoteId,
+    fee: quote.fee,
+    expiresAt: quote.expiresAt,
+  };
+}
 
-    const quote = await ramp.quote({ direction: "onramp", provider: "abroad", currency: "BRL", amount: 100 });
+describe("AbroadProvider quoting", () => {
+  it("prices an onramp from the fiat side and reports its own fee", async () => {
+    const { abroad, mock } = provider([{ route: "POST /quote/onramp", response: ONRAMP_QUOTE }]);
+
+    const quote = await abroad.getQuote({ direction: "onramp", currency: "BRL", asset: "USDC", amount: 100 });
 
     expect(quote).toMatchObject({
-      source: "provider",
-      provider: "abroad",
-      providerQuoteId: "q-onramp-1",
+      quoteId: "q-onramp-1",
       fiatAmount: 100,
       cryptoAmount: 18.975411,
-      spread: 0,
       fee: { amount: 0.189754, currency: "USDC", type: "percentage" },
       expiresAt: 1786030685661,
     });
-    // No invented mid rate: with no spread applied, both rates are the same.
-    expect(quote.rate).toBe(quote.effectiveRate);
     expect(mock.requests[0]!.body).toMatchObject({
       target_currency: "BRL",
       payment_method: "PIX",
@@ -72,9 +82,8 @@ describe("AbroadProvider quoting", () => {
 
   it("uses the reverse endpoint when an offramp is quoted from the crypto side", async () => {
     const { abroad, mock } = provider([{ route: "POST /quote/reverse", response: REVERSE_QUOTE }]);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
 
-    const quote = await ramp.quote({ direction: "offramp", provider: "abroad", currency: "BRL", cryptoAmount: 20 });
+    const quote = await abroad.getQuote({ direction: "offramp", currency: "BRL", asset: "USDC", cryptoAmount: 20 });
 
     // `value` is FIAT on this endpoint — reading it as crypto would silently
     // quote the user ~5x what they asked to sell.
@@ -116,7 +125,7 @@ describe("AbroadProvider quoting", () => {
   });
 });
 
-describe("AbroadProvider onramp", () => {
+describe("AbroadProvider as a NoaPay crypto rail", () => {
   const chargeRules = [
     { route: "POST /quote/onramp", response: ONRAMP_QUOTE },
     {
@@ -132,11 +141,21 @@ describe("AbroadProvider onramp", () => {
 
   it("binds the charge to the quote it issued and to the buyer's wallet", async () => {
     const { abroad, mock } = provider(chargeRules);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
+    const pay = new NoaPay({ providers: [abroad] });
 
-    const order = await ramp.onramp({ provider: "abroad", currency: "BRL", amount: 100, wallet: "GBUYER", method: "qr" });
+    const payment = await pay.createPayment({
+      provider: "abroad",
+      currency: "BRL",
+      amount: 100,
+      method: "qr",
+      crypto: { destinationAddress: "GBUYER" },
+    });
 
-    expect(order.charge).toMatchObject({ id: "tx-1", method: "qr", qr: "00020126PIXPAYLOAD", expiresAt: 1786030999000 });
+    expect(payment.charge).toMatchObject({ id: "tx-1", method: "qr", qr: "00020126PIXPAYLOAD", expiresAt: 1786030999000 });
+    // The engine normalizes Abroad's own price onto the payment, with no spread of its own.
+    expect(payment.quote).toMatchObject({ providerQuoteId: "q-onramp-1", fiatAmount: 100, cryptoAmount: 18.975411, spread: 0 });
+    expect(payment.quote!.rate).toBe(payment.quote!.effectiveRate);
+
     const created = mock.requests.find((r) => r.path === "/transaction")!;
     // The same quote the user was shown — not a fresh one at a price they never saw.
     expect(created.body).toMatchObject({ quote_id: "q-onramp-1", user_id: "user-1", destination_address: "GBUYER" });
@@ -144,14 +163,18 @@ describe("AbroadProvider onramp", () => {
 
   it("refuses to build a charge with no destination wallet, since Abroad delivers the crypto itself", async () => {
     const { abroad } = provider(chargeRules);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
-    await expect(ramp.onramp({ provider: "abroad", currency: "BRL", amount: 100, method: "qr" })).rejects.toThrow(/destination wallet/i);
+    const pay = new NoaPay({ providers: [abroad] });
+    await expect(pay.createPayment({ provider: "abroad", currency: "BRL", amount: 100, method: "qr" })).rejects.toThrow(
+      /crypto\.destinationAddress/,
+    );
   });
 
   it("refuses to sell COP, which is payout-only", async () => {
     const { abroad } = provider([{ route: "POST /quote/onramp", response: ONRAMP_QUOTE }]);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
-    await expect(ramp.onramp({ provider: "abroad", currency: "COP", amount: 80000, wallet: "GBUYER" })).rejects.toThrow(/payout-only|does not settle/i);
+    const pay = new NoaPay({ providers: [abroad] });
+    await expect(
+      pay.createPayment({ provider: "abroad", currency: "COP", amount: 80000, crypto: { destinationAddress: "GBUYER" } }),
+    ).rejects.toThrow(/payout-only|does not settle/i);
   });
 
   it("raises a distinct, recoverable error when the user needs verifying", async () => {
@@ -159,24 +182,32 @@ describe("AbroadProvider onramp", () => {
       { route: "POST /quote/onramp", response: ONRAMP_QUOTE },
       { route: "POST /transaction", response: { id: null, kycRequired: true, transaction_reference: null } },
     ]);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
+    const pay = new NoaPay({ providers: [abroad] });
 
     // A 200 with kycRequired must NOT read as "the charge had no payment code".
-    await expect(ramp.onramp({ provider: "abroad", currency: "BRL", amount: 100, wallet: "GBUYER" })).rejects.toBeInstanceOf(AbroadKycRequiredError);
+    await expect(
+      pay.createPayment({ provider: "abroad", currency: "BRL", amount: 100, crypto: { destinationAddress: "GBUYER" } }),
+    ).rejects.toBeInstanceOf(AbroadKycRequiredError);
   });
 
-  it("remembers the charged amount so a webhook can be reconciled against the order", async () => {
+  it("remembers the charged amount so a webhook can be reconciled against the payment", async () => {
     const { abroad } = provider([
       ...chargeRules,
       { route: "GET /transaction/tx-1", response: { id: "tx-1", status: "PAYMENT_COMPLETED", kycRequired: false, transaction_reference: "ref-1", user_id: "user-1", on_chain_tx_hash: "abc" } },
     ]);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
-    const order = await ramp.onramp({ provider: "abroad", currency: "BRL", amount: 100, wallet: "GBUYER", method: "qr" });
+    const pay = new NoaPay({ providers: [abroad] });
+    const payment = await pay.createPayment({
+      provider: "abroad",
+      currency: "BRL",
+      amount: 100,
+      method: "qr",
+      crypto: { destinationAddress: "GBUYER" },
+    });
 
     // Abroad's status response carries no amount; without the creation-time
     // record this reads 0 and every reconciliation fails as a mismatch.
     const state = await abroad.getCharge("tx-1");
-    expect(state).toMatchObject({ id: "tx-1", status: "approved", amount: 100, currency: "BRL", reference: order.id });
+    expect(state).toMatchObject({ id: "tx-1", status: "approved", amount: 100, currency: "BRL", reference: payment.id });
   });
 
   it("maps a wrong-amount payment to rejected rather than to approved or pending", async () => {
@@ -187,7 +218,7 @@ describe("AbroadProvider onramp", () => {
   });
 });
 
-describe("AbroadProvider offramp", () => {
+describe("AbroadProvider offramp (outside the paywall engine)", () => {
   const offrampRules = [
     { route: "POST /quote/reverse", response: REVERSE_QUOTE },
     {
@@ -214,18 +245,25 @@ describe("AbroadProvider offramp", () => {
     },
   ];
 
-  it("puts the deposit address and memo on the order the moment it is created", async () => {
-    const { abroad, mock } = provider(offrampRules);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
-
-    const order = await ramp.offramp({
-      provider: "abroad",
+  /** Quote then open the offramp — what `NoaRamp.offramp` used to run for you. */
+  async function openOfframp(abroad: AbroadProvider, destination: Record<string, unknown>) {
+    const quote = await abroad.getQuote({ direction: "offramp", currency: "BRL", asset: "USDC", cryptoAmount: 20 });
+    return abroad.createOfframpDeposit!({
       cryptoAmount: 20,
+      asset: "USDC",
       currency: "BRL",
-      destination: { accountNumber: "seller@pix.test", taxId: "00000000000" },
+      reference: "ref-1",
+      destination,
+      quote: toBreakdown(quote, "BRL"),
     });
+  }
 
-    expect(order.deposit).toMatchObject({
+  it("returns the deposit address and memo the moment the order is created", async () => {
+    const { abroad, mock } = provider(offrampRules);
+
+    const deposit = await openOfframp(abroad, { accountNumber: "seller@pix.test", taxId: "00000000000" });
+
+    expect(deposit).toMatchObject({
       id: "tx-off-1",
       address: "GDEPOSIT",
       memo: "memo-token",
@@ -246,17 +284,18 @@ describe("AbroadProvider offramp", () => {
 
   it("refuses to open an offramp without the payee's bank details", async () => {
     const { abroad } = provider(offrampRules);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
 
-    await expect(ramp.offramp({ provider: "abroad", cryptoAmount: 20, currency: "BRL", destination: {} })).rejects.toThrow(/PIX key/i);
-    await expect(ramp.offramp({ provider: "abroad", cryptoAmount: 20, currency: "BRL", destination: { accountNumber: "a@b.c" } })).rejects.toThrow(/tax id/i);
+    await expect(openOfframp(abroad, {})).rejects.toThrow(/PIX key/i);
+    await expect(openOfframp(abroad, { accountNumber: "a@b.c" })).rejects.toThrow(/tax id/i);
   });
 
   it("accepts the destination spellings a caller's own form is likely to produce", async () => {
     const { abroad, mock } = provider(offrampRules);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
-    await ramp.offramp({ provider: "abroad", cryptoAmount: 20, currency: "BRL", destination: { pixKey: "seller@pix.test", cpf: "123" } });
-    expect(mock.requests.find((r) => r.path === "/transaction")!.body).toMatchObject({ account_number: "seller@pix.test", tax_id: "123" });
+    await openOfframp(abroad, { pixKey: "seller@pix.test", cpf: "123" });
+    expect(mock.requests.find((r) => r.path === "/transaction")!.body).toMatchObject({
+      account_number: "seller@pix.test",
+      tax_id: "123",
+    });
   });
 
   it("refuses when the provider returns no deposit address, rather than returning an unusable order", async () => {
@@ -264,10 +303,7 @@ describe("AbroadProvider offramp", () => {
       { route: "POST /quote/reverse", response: REVERSE_QUOTE },
       { route: "POST /transaction", response: { id: "tx-off-2", kycRequired: false, transaction_reference: "r", payment_context: null } },
     ]);
-    const ramp = new NoaRamp({ providers: [abroad], oracle: forbiddenOracle });
-    await expect(
-      ramp.offramp({ provider: "abroad", cryptoAmount: 20, currency: "BRL", destination: { accountNumber: "a@b.c", taxId: "1" } }),
-    ).rejects.toThrow(/no deposit address/i);
+    await expect(openOfframp(abroad, { accountNumber: "a@b.c", taxId: "1" })).rejects.toThrow(/no deposit address/i);
   });
 });
 
@@ -303,24 +339,5 @@ describe("AbroadProvider KYC", () => {
     expect(body.document).toBeDefined();
     // fetch must set its own multipart boundary — a hand-set Content-Type breaks the body.
     expect(mock.requests[0]!.headers["content-type"]).toBeUndefined();
-  });
-});
-
-describe("oracle fallback still applies to fiat-only rails", () => {
-  it("prices a provider without getQuote from the oracle plus the spread", async () => {
-    const fiatOnly = {
-      name: "plain",
-      regions: ["AR"],
-      currencies: ["ARS"],
-      createCharge: async () => ({ id: "c1", method: "link" as const }),
-      getCharge: async () => ({ id: "c1", status: "pending" as const, amount: 0, currency: "ARS" }),
-      verifyWebhook: async () => true,
-      parseWebhook: async () => null,
-    };
-    const ramp = new NoaRamp({ providers: [fiatOnly], oracle: { getRate: async () => 1000 } });
-
-    const quote = await ramp.quote({ direction: "onramp", provider: "plain", currency: "ARS", amount: 1020, spread: 0.02 });
-    expect(quote).toMatchObject({ source: "oracle", rate: 1000, spread: 0.02, effectiveRate: 1020, cryptoAmount: 1 });
-    expect(quote.providerQuoteId).toBeUndefined();
   });
 });
