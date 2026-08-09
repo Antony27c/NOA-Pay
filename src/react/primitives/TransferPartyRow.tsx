@@ -15,8 +15,8 @@ export function TransferPartyRow({ role, partyName, amount, avatarColor = "#E9D9
         justifyContent: "space-between",
         padding: 16,
         background: "#fff",
-        borderRadius: 14,
-        fontFamily: "Helvetica, Arial, sans-serif",
+        borderRadius: "var(--noa-radius-lg, 14px)",
+        fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>

@@ -49,7 +49,7 @@ export function DetailRow({ label, value, valueColor = "var(--noa-fg, #111827)",
         justifyContent: "space-between",
         alignItems: "center",
         padding: "10px 0",
-        fontFamily: "Helvetica, Arial, sans-serif",
+        fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)",
         gap: 12,
       }}
     >

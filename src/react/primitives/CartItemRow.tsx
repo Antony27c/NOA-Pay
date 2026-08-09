@@ -8,12 +8,12 @@ export interface CartItemRowProps {
 /** A line item in a cart/order summary: thumbnail, name, quantity, price. */
 export function CartItemRow({ name, qty, price, imageUrl }: CartItemRowProps) {
   return (
-    <div style={{ display: "flex", gap: 12, paddingBottom: 16, marginBottom: 16, borderBottom: "1px solid #EEF0F3", fontFamily: "Helvetica, Arial, sans-serif" }}>
+    <div style={{ display: "flex", gap: 12, paddingBottom: 16, marginBottom: 16, borderBottom: "1px solid #EEF0F3", fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)" }}>
       <div
         style={{
           width: 64,
           height: 64,
-          borderRadius: 8,
+          borderRadius: "var(--noa-radius-sm, 8px)",
           background: imageUrl ? undefined : "repeating-linear-gradient(45deg,#E5E7EB,#E5E7EB 6px,#EDEEF0 6px,#EDEEF0 12px)",
           flexShrink: 0,
           overflow: "hidden",

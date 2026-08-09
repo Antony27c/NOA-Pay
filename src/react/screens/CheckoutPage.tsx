@@ -44,7 +44,7 @@ export function CheckoutPage({
   onTermsAcceptedChange,
 }: CheckoutPageProps) {
   return (
-    <div style={{ fontFamily: "Helvetica, Arial, sans-serif", background: "#F4F5F7", borderRadius: 24, color: "#111827" }}>
+    <div style={{ fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "#F4F5F7", borderRadius: "var(--noa-radius-xl, 24px)", color: "#111827" }}>
       <div
         style={{
           display: "flex",
@@ -71,7 +71,7 @@ export function CheckoutPage({
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 24, padding: "24px clamp(16px, 4vw, 48px)", alignItems: "start" }}>
-        <div style={{ background: "#fff", borderRadius: 16, padding: 32, display: "flex", flexDirection: "column", gap: 16 }}>
+        <div style={{ background: "#fff", borderRadius: "var(--noa-radius-lg, 16px)", padding: 32, display: "flex", flexDirection: "column", gap: 16 }}>
           <div>
             <div style={{ fontSize: 20, fontWeight: 700 }}>{t(locale, "selectPaymentOption")}</div>
             <div style={{ fontSize: 14, color: "#6B7280", marginTop: 4 }}>{t(locale, "secureTransactions")}</div>
@@ -79,7 +79,7 @@ export function CheckoutPage({
 
           {options.map((option) =>
             option.id === selectedOptionId ? (
-              <div key={option.id} style={{ border: "2px solid #4F46E5", borderRadius: 12, padding: 20, display: "flex", flexDirection: "column", gap: 14 }}>
+              <div key={option.id} style={{ border: "2px solid #4F46E5", borderRadius: "var(--noa-radius-md, 12px)", padding: 20, display: "flex", flexDirection: "column", gap: 14 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                     <div style={{ width: 20, height: 20, borderRadius: "50%", border: "2px solid #4F46E5", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -98,7 +98,7 @@ export function CheckoutPage({
           <button
             type="button"
             onClick={onPay}
-            style={{ background: "#4F46E5", color: "#fff", border: "none", borderRadius: 10, padding: 16, fontSize: 16, fontWeight: 700, cursor: "pointer", marginTop: 8 }}
+            style={{ background: "#4F46E5", color: "#fff", border: "none", borderRadius: "var(--noa-radius-md, 10px)", padding: 16, fontSize: 16, fontWeight: 700, cursor: "pointer", marginTop: 8 }}
           >
             {payLabel}
           </button>
@@ -110,14 +110,14 @@ export function CheckoutPage({
           ) : null}
         </div>
 
-        <div style={{ background: "linear-gradient(135deg,#EEF2FF,#FDF2F8)", border: "1px solid #E5E7EB", borderRadius: 16, padding: 24 }}>
+        <div style={{ background: "linear-gradient(135deg,#EEF2FF,#FDF2F8)", border: "1px solid #E5E7EB", borderRadius: "var(--noa-radius-lg, 16px)", padding: 24 }}>
           <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 12 }}>
             {t(locale, "yourCart")} <span style={{ color: "#4F46E5" }}>({cartItems.length})</span>
           </div>
           {cartItems.map((item, i) => (
             <CartItemRow key={i} {...item} />
           ))}
-          <div style={{ background: "#fff", borderRadius: 10, padding: 18 }}>
+          <div style={{ background: "#fff", borderRadius: "var(--noa-radius-md, 10px)", padding: 18 }}>
             <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 10 }}>{t(locale, "orderSummary")}</div>
             {summaryRows.map((row, i) => (
               <SummaryRow key={i} {...row} />

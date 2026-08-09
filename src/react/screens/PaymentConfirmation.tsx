@@ -36,12 +36,12 @@ export interface PaymentConfirmationProps {
 export function PaymentConfirmation({ itemTitle, itemSubtitle, rows, logoUrl, shareText, onShare, onPrint, locale = "en" }: PaymentConfirmationProps) {
   const resolvedShareText = shareText ?? `${itemTitle} — ${itemSubtitle}`;
   return (
-    <div style={{ ...screenCardStyle, fontFamily: "Helvetica, Arial, sans-serif", background: "var(--noa-bg-soft, #F7F7F8)", borderRadius: 24, paddingBottom: 24, color: "var(--noa-fg, #111827)" }}>
+    <div style={{ ...screenCardStyle, fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "var(--noa-bg-soft, #F7F7F8)", borderRadius: "var(--noa-radius-xl, 24px)", paddingBottom: 24, color: "var(--noa-fg, #111827)" }}>
       <div style={{ padding: "16px 20px" }}>
         <div style={{ fontSize: 28, fontWeight: 800, marginTop: 8 }}>{t(locale, "paymentSuccess")}</div>
         <div style={{ fontSize: 14, color: "var(--noa-muted, #6B7280)", marginTop: 6 }}>{t(locale, "paymentDoneMessage")}</div>
 
-        <div style={{ background: "var(--noa-panel, #fff)", borderRadius: 16, padding: 16, marginTop: 20 }}>
+        <div style={{ background: "var(--noa-panel, #fff)", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16, marginTop: 20 }}>
           <div
             style={{
               display: "flex",
@@ -98,7 +98,7 @@ export function PaymentConfirmation({ itemTitle, itemSubtitle, rows, logoUrl, sh
             background: "var(--noa-surface-alt, #F3F4F6)",
             color: "var(--noa-fg, #111827)",
             border: "none",
-            borderRadius: 16,
+            borderRadius: "var(--noa-radius-lg, 16px)",
             padding: 16,
             fontSize: 15,
             fontWeight: 700,
@@ -117,7 +117,7 @@ export function PaymentConfirmation({ itemTitle, itemSubtitle, rows, logoUrl, sh
             background: "var(--noa-button-bg, #111827)",
             color: "var(--noa-button-fg, #fff)",
             border: "none",
-            borderRadius: 16,
+            borderRadius: "var(--noa-radius-lg, 16px)",
             padding: 16,
             fontSize: 15,
             fontWeight: 700,

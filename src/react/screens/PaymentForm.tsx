@@ -31,10 +31,10 @@ export function PaymentForm({
   onPay,
 }: PaymentFormProps) {
   return (
-    <div style={{ ...screenCardStyle, fontFamily: "Helvetica, Arial, sans-serif", background: "#F7F7F8", borderRadius: 24, paddingBottom: 24, color: "#111827" }}>
+    <div style={{ ...screenCardStyle, fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "#F7F7F8", borderRadius: "var(--noa-radius-xl, 24px)", paddingBottom: 24, color: "#111827" }}>
       <div style={{ padding: "8px 20px" }}>
         <div style={{ fontSize: 13, color: "#6B7280", fontWeight: 600, marginBottom: 10 }}>{t(locale, "order")}</div>
-        <div style={{ background: "#fff", borderRadius: 16, padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={{ background: "#fff", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <div
@@ -80,7 +80,7 @@ export function PaymentForm({
         <button
           type="button"
           onClick={onPay}
-          style={{ width: "100%", background: "#111827", color: "#fff", border: "none", borderRadius: 16, padding: 16, fontSize: 16, fontWeight: 700, cursor: "pointer" }}
+          style={{ width: "100%", background: "#111827", color: "#fff", border: "none", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16, fontSize: 16, fontWeight: 700, cursor: "pointer" }}
         >
           {payLabel}
         </button>

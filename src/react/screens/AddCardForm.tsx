@@ -28,7 +28,7 @@ export function AddCardForm({
   onSubmit,
 }: AddCardFormProps) {
   return (
-    <div style={{ ...screenCardStyle, fontFamily: "Helvetica, Arial, sans-serif", background: "#fff", borderRadius: 24, padding: 20, color: "#111827" }}>
+    <div style={{ ...screenCardStyle, fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "#fff", borderRadius: "var(--noa-radius-xl, 24px)", padding: 20, color: "#111827" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
         {onBack ? (
           <button type="button" onClick={onBack} aria-label={t(locale, "back")} style={{ background: "none", border: "none", fontSize: 18, cursor: "pointer" }}>
@@ -44,7 +44,7 @@ export function AddCardForm({
       <div
         style={{
           background: "linear-gradient(135deg,#FF9A56,#F2703C)",
-          borderRadius: 16,
+          borderRadius: "var(--noa-radius-lg, 16px)",
           padding: 20,
           height: 150,
           position: "relative",
@@ -99,7 +99,7 @@ export function AddCardForm({
 
         <button
           type="submit"
-          style={{ width: "100%", background: "#111827", color: "#fff", border: "none", borderRadius: 16, padding: 16, fontSize: 16, fontWeight: 700, marginTop: 28, cursor: "pointer" }}
+          style={{ width: "100%", background: "#111827", color: "#fff", border: "none", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16, fontSize: 16, fontWeight: 700, marginTop: 28, cursor: "pointer" }}
         >
           {t(locale, "addCardSave")}
         </button>
@@ -116,7 +116,7 @@ function Field({ label, name, defaultValue, type = "text" }: { label: string; na
         name={name}
         type={type}
         defaultValue={defaultValue}
-        style={{ display: "block", width: "100%", boxSizing: "border-box", border: "1px solid #E5E7EB", borderRadius: 10, padding: "12px 14px", fontSize: 14, marginTop: 4 }}
+        style={{ display: "block", width: "100%", boxSizing: "border-box", border: "1px solid #E5E7EB", borderRadius: "var(--noa-radius-md, 10px)", padding: "12px 14px", fontSize: 14, marginTop: 4 }}
       />
     </label>
   );

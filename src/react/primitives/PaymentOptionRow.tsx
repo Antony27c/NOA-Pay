@@ -20,10 +20,10 @@ export function PaymentOptionRow({ label, selected = false, radioColor = "var(--
         justifyContent: "space-between",
         padding: "20px 24px",
         border: "1px solid var(--noa-border, #E5E7EB)",
-        borderRadius: 12,
+        borderRadius: "var(--noa-radius-md, 12px)",
         background: "var(--noa-panel, #fff)",
         gap: 16,
-        fontFamily: "Helvetica, Arial, sans-serif",
+        fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)",
         cursor: onSelect ? "pointer" : undefined,
       }}
     >

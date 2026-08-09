@@ -80,7 +80,7 @@ export function ReceivePayment({
   }, [linkLocked, paymentLinkLockMs]);
 
   return (
-    <div style={{ ...screenCardStyle, fontFamily: "Helvetica, Arial, sans-serif", background: "var(--noa-panel, #fff)", borderRadius: 24, padding: 20, color: "var(--noa-fg, #111827)" }}>
+    <div style={{ ...screenCardStyle, fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "var(--noa-panel, #fff)", borderRadius: "var(--noa-radius-xl, 24px)", padding: 20, color: "var(--noa-fg, #111827)" }}>
       <div style={{ textAlign: "center" }}>
         <div style={{ fontSize: 18, fontWeight: 700 }}>{resolvedTitle}</div>
         <div style={{ fontSize: 32, fontWeight: 800, marginTop: 8 }}>{amount}</div>
@@ -107,7 +107,7 @@ export function ReceivePayment({
 
       {effectiveQr ? (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 20 }}>
-          <div style={{ background: "#fff", border: "1px solid var(--noa-border, #E5E7EB)", borderRadius: 16, padding: 16 }}>
+          <div style={{ background: "#fff", border: "1px solid var(--noa-border, #E5E7EB)", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16 }}>
             <QRCode {...effectiveQr} size={220} />
           </div>
           {isLinkQr ? (
@@ -139,7 +139,7 @@ export function ReceivePayment({
             boxSizing: "border-box",
             background: linkLocked ? "var(--noa-surface-alt, #F3F4F6)" : "var(--noa-button-bg, #111827)",
             color: linkLocked ? "var(--noa-muted, #9CA3AF)" : "var(--noa-button-fg, #fff)",
-            borderRadius: 16,
+            borderRadius: "var(--noa-radius-lg, 16px)",
             padding: 16,
             fontSize: 15,
             fontWeight: 700,
@@ -162,7 +162,7 @@ export function ReceivePayment({
             background: "var(--noa-surface-alt, #F3F4F6)",
             color: "var(--noa-fg, #111827)",
             border: "none",
-            borderRadius: 16,
+            borderRadius: "var(--noa-radius-lg, 16px)",
             padding: 14,
             fontSize: 14,
             fontWeight: 700,

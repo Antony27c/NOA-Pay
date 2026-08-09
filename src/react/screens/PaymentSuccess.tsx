@@ -38,7 +38,7 @@ export function PaymentSuccess({
   onDone,
 }: PaymentSuccessProps) {
   return (
-    <div style={{ ...screenCardStyle, fontFamily: "Helvetica, Arial, sans-serif", background: "#F4F6F5", borderRadius: 24, padding: 20, color: "#111827" }}>
+    <div style={{ ...screenCardStyle, fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "#F4F6F5", borderRadius: "var(--noa-radius-xl, 24px)", padding: 20, color: "#111827" }}>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 12 }}>
         <div style={{ width: 44, height: 44, borderRadius: "50%", background: "#16A34A", display: "flex", alignItems: "center", justifyContent: "center" }}>
           <span style={{ color: "#fff", fontSize: 22, fontWeight: 700 }}>✓</span>
@@ -47,7 +47,7 @@ export function PaymentSuccess({
         <div style={{ fontSize: 28, fontWeight: 800, marginTop: 6 }}>{amountPaid}</div>
       </div>
 
-      <div style={{ background: "#fff", borderRadius: 16, padding: 20, marginTop: 20 }}>
+      <div style={{ background: "#fff", borderRadius: "var(--noa-radius-lg, 16px)", padding: 20, marginTop: 20 }}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingBottom: 16, borderBottom: "1px dashed #E5E7EB" }}>
           <div
             style={{
@@ -71,7 +71,7 @@ export function PaymentSuccess({
           <Row label={t(locale, "totalPayment")} value={totalPayment} />
           <Row label={taxLabel} value={taxAmount} />
           {cashbackNote ? (
-            <div style={{ background: "#DDF3E8", color: "#0D9488", fontSize: 13, fontWeight: 600, borderRadius: 10, padding: "10px 12px", marginTop: 8 }}>{cashbackNote}</div>
+            <div style={{ background: "#DDF3E8", color: "#0D9488", fontSize: 13, fontWeight: 600, borderRadius: "var(--noa-radius-md, 10px)", padding: "10px 12px", marginTop: 8 }}>{cashbackNote}</div>
           ) : null}
           <div style={{ fontSize: 15, fontWeight: 700, color: "#111827", marginTop: 14, marginBottom: 6 }}>{t(locale, "transactionDetails")}</div>
           <Row label={t(locale, "paymentMethod")} value={paymentMethod} />
@@ -89,7 +89,7 @@ export function PaymentSuccess({
       <button
         type="button"
         onClick={onDone}
-        style={{ width: "100%", background: "#8FC7BC", border: "none", borderRadius: 16, padding: 16, fontSize: 15, fontWeight: 700, color: "#fff", marginTop: 20, cursor: "pointer" }}
+        style={{ width: "100%", background: "#8FC7BC", border: "none", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16, fontSize: 15, fontWeight: 700, color: "#fff", marginTop: 20, cursor: "pointer" }}
       >
         {t(locale, "done")}
       </button>

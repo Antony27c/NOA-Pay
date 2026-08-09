@@ -63,7 +63,7 @@ export function QRCode({ value, src, size = 240, margin = 2, errorCorrectionLeve
           textAlign: "center",
           color: "#B91C1C",
           border: "1px solid #FCA5A5",
-          borderRadius: 8,
+          borderRadius: "var(--noa-radius-sm, 8px)",
         }}
       >
         {error}
@@ -72,7 +72,7 @@ export function QRCode({ value, src, size = 240, margin = 2, errorCorrectionLeve
   }
 
   if (!dataUrl) {
-    return <div style={{ width: size, maxWidth: "100%", aspectRatio: "1 / 1", background: "#F3F4F6", borderRadius: 8 }} aria-busy="true" />;
+    return <div style={{ width: size, maxWidth: "100%", aspectRatio: "1 / 1", background: "#F3F4F6", borderRadius: "var(--noa-radius-sm, 8px)" }} aria-busy="true" />;
   }
 
   return (

@@ -94,6 +94,10 @@ export interface CustomProviderConfig {
   regions?: readonly string[];
   /** Fiat currencies accepted. Default: [] (no restriction). */
   currencies?: readonly FiatCurrencyCode[];
+  /** Logo URL, for UIs that list providers (e.g. a payment-method picker). */
+  logoUrl?: string;
+  /** Short, human-readable summary of what this rail costs, e.g. `"2.9% + $0.30"`, for that same picker. */
+  feeLabel?: string;
 
   /** Call your API to build the charge. Return the raw response. */
   createCharge: (request: CreateChargeRequest) => Promise<unknown>;
@@ -198,6 +202,8 @@ export class CustomProvider implements PaymentProvider {
   readonly name: string;
   readonly regions: readonly string[];
   readonly currencies: readonly FiatCurrencyCode[];
+  readonly logoUrl?: string;
+  readonly feeLabel?: string;
 
   #config: CustomProviderConfig;
   #statusMap: Record<string, ChargeStatus>;
@@ -210,6 +216,8 @@ export class CustomProvider implements PaymentProvider {
     this.name = config.name;
     this.regions = config.regions ?? [];
     this.currencies = (config.currencies ?? []).map((c) => c.toUpperCase());
+    this.logoUrl = config.logoUrl;
+    this.feeLabel = config.feeLabel;
     this.#config = config;
     this.#statusMap = { ...DEFAULT_STATUS_ALIASES };
     for (const [key, value] of Object.entries(config.statusMap ?? {})) {

@@ -60,6 +60,7 @@ import {
   NoaPay,
   MercadoPagoProvider,
   UsdcProvider,
+  createCustomProvider,
   CIRCLE_USDC_ISSUER,
   CIRCLE_USDC_ISSUER_TESTNET,
   CoinGeckoOracle,
@@ -82,6 +83,7 @@ import {
 import { formatFiat, paymentToDetailRows, statusColor } from "../../src/react/server";
 import { createMockMercadoPago } from "../helpers/mock-mercadopago";
 import { createMockHorizon } from "../helpers/mock-horizon";
+import { createMockMacro } from "../helpers/mock-macro";
 
 // ---------------------------------------------------------------------------
 // --env=test (default) | --env=production
@@ -136,7 +138,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
   en: {
     langName: "English",
     brand: "NOA Pay",
-    tagline: "One SDK call away from getting paid.",
+    global: "Global",
 
     flowCharge: "Charge",
     flowCheckout: "Store checkout",
@@ -167,7 +169,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     methodTransfer: "USDC transfer",
     methodTransferHint: "On Stellar, priced at today's rate",
     amountLabel: "Amount to charge",
-    emailLabel: "Email for the receipt",
+    emailLabel: "Email for the receipt (optional)",
     emailPlaceholder: "you@example.com",
     payNow: "Pay",
     chargeNow: "Create the payment",
@@ -195,12 +197,11 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     cryptoNote: "≈ {amount} {asset} at today's rate",
     memoWarning: "Include the memo. Without it the transfer can't be matched to this payment.",
     noProviders: "No payment rail is configured in this run.",
-    poweredBy: "Payments by noa-pay",
   },
   es: {
     langName: "Español",
     brand: "NOA Pay",
-    tagline: "A una llamada del SDK de cobrar.",
+    global: "Global",
 
     flowCharge: "Cobrar",
     flowCheckout: "Checkout de tienda",
@@ -231,7 +232,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     methodTransfer: "Transferencia USDC",
     methodTransferHint: "En Stellar, al valor de hoy",
     amountLabel: "Monto a cobrar",
-    emailLabel: "Email para el comprobante",
+    emailLabel: "Email para el comprobante (opcional)",
     emailPlaceholder: "vos@ejemplo.com",
     payNow: "Pagar",
     chargeNow: "Crear el cobro",
@@ -259,12 +260,11 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     cryptoNote: "≈ {amount} {asset} al valor de hoy",
     memoWarning: "Incluí el memo. Sin él la transferencia no se puede asociar a este cobro.",
     noProviders: "No hay ningún medio de cobro configurado en esta corrida.",
-    poweredBy: "Pagos con noa-pay",
   },
   pt: {
     langName: "Português",
     brand: "NOA Pay",
-    tagline: "A uma chamada do SDK de receber.",
+    global: "Global",
 
     flowCharge: "Cobrar",
     flowCheckout: "Checkout de loja",
@@ -295,7 +295,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     methodTransfer: "Transferência USDC",
     methodTransferHint: "Na Stellar, pela cotação de hoje",
     amountLabel: "Valor a cobrar",
-    emailLabel: "E-mail para o comprovante",
+    emailLabel: "E-mail para o comprovante (opcional)",
     emailPlaceholder: "voce@exemplo.com",
     payNow: "Pagar",
     chargeNow: "Criar a cobrança",
@@ -323,9 +323,11 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     cryptoNote: "≈ {amount} {asset} pela cotação de hoje",
     memoWarning: "Inclua o memo. Sem ele a transferência não pode ser associada a esta cobrança.",
     noProviders: "Nenhum trilho de cobrança configurado nesta execução.",
-    poweredBy: "Pagamentos com noa-pay",
   },
 };
+
+/** Spanish is the default: this collects in Latin America. */
+const DEFAULT_LANG: Lang = "es";
 
 const t = (lang: Lang, key: string): string => STRINGS[lang]?.[key] ?? key;
 const isLang = (value: unknown): value is Lang => value === "en" || value === "es" || value === "pt";
@@ -340,10 +342,6 @@ const CART: Record<string, Array<{ name: Record<Lang, string>; qty: number; pric
     { name: { en: "Merino wool scarf", es: "Bufanda de lana merino", pt: "Cachecol de lã merino" }, qty: 1, price: 129.9 },
     { name: { en: "Leather card holder", es: "Tarjetero de cuero", pt: "Porta-cartões de couro" }, qty: 2, price: 34.95 },
   ],
-  [FiatCurrency.MXN]: [
-    { name: { en: "Merino wool scarf", es: "Bufanda de lana merino", pt: "Cachecol de lã merino" }, qty: 1, price: 380 },
-    { name: { en: "Leather card holder", es: "Tarjetero de cuero", pt: "Porta-cartões de couro" }, qty: 2, price: 105 },
-  ],
 };
 
 const cartFor = (currency: string) => CART[currency] ?? CART[FiatCurrency.ARS]!;
@@ -354,13 +352,12 @@ const cartTotal = (currency: string): number =>
 const DEFAULT_AMOUNT: Record<string, number> = {
   [FiatCurrency.ARS]: 18000,
   [FiatCurrency.BRL]: 80,
-  [FiatCurrency.MXN]: 280,
 };
 
 const PROVIDER_DISPLAY_NAME: Record<string, string> = {
   "mercadopago-ar": "Mercado Pago Argentina",
   "mercadopago-br": "Mercado Pago Brasil",
-  "mercadopago-mx": "Mercado Pago México",
+  macro: "Banco Macro · Click de Pago",
   usdc: "USDC on Stellar",
 };
 const providerLabel = (name: string): string =>
@@ -369,25 +366,51 @@ const providerLabel = (name: string): string =>
 const COUNTRY_FOR_CURRENCY: Record<string, string> = {
   [FiatCurrency.ARS]: Country.AR,
   [FiatCurrency.BRL]: Country.BR,
-  [FiatCurrency.MXN]: Country.MX,
 };
 const COUNTRY_NAME: Record<Lang, Record<string, string>> = {
-  en: { AR: "Argentina", BR: "Brazil", MX: "Mexico" },
-  es: { AR: "Argentina", BR: "Brasil", MX: "México" },
-  pt: { AR: "Argentina", BR: "Brasil", MX: "México" },
+  en: { AR: "Argentina", BR: "Brazil" },
+  es: { AR: "Argentina", BR: "Brasil" },
+  pt: { AR: "Argentina", BR: "Brasil" },
 };
 const CURRENCY_NAME: Record<Lang, Record<string, string>> = {
-  en: { ARS: "Argentine peso", BRL: "Brazilian real", MXN: "Mexican peso" },
-  es: { ARS: "Peso argentino", BRL: "Real brasileño", MXN: "Peso mexicano" },
-  pt: { ARS: "Peso argentino", BRL: "Real brasileiro", MXN: "Peso mexicano" },
+  en: { ARS: "Argentine peso", BRL: "Brazilian real" },
+  es: { ARS: "Peso argentino", BRL: "Real brasileño" },
+  pt: { ARS: "Peso argentino", BRL: "Real brasileiro" },
 };
 
-/** Illustrative rail cost, for the trailing column of the picker. This demo charges nothing on top. */
-const PROVIDER_FEE: Record<string, string> = {
-  "mercadopago-ar": "3.5%",
-  "mercadopago-br": "3.5%",
-  "mercadopago-mx": "3.5%",
-  usdc: "1.0%",
+/**
+ * What each rail charges the merchant, as PUBLISHED by the rail — the whole
+ * point of the fee column is that the cheapest option genuinely differs, so
+ * inventing numbers would defeat it. This demo adds nothing on top.
+ *
+ * Every figure below is the immediate-settlement rate (the most expensive
+ * one); all of these rails get cheaper if you accept a longer payout delay,
+ * and Mercado Pago lets you pick that per account.
+ *
+ * - Mercado Pago Argentina: 4,99% + IVA on a payment link with immediate
+ *   accreditation. The IVA is NOT included in the published percentage, so
+ *   the real cost is ~6,04%; the label says "+ IVA" rather than quietly
+ *   folding it in. Next-day accreditation is ~2,99% + IVA.
+ * - Mercado Pago Brasil: 4,98% on credit received na hora, and 0,99% on PIX
+ *   — which is why the two methods carry different labels below. Credit at
+ *   30 days drops to 3,98%.
+ * - Banco Macro Click de Pago: publishes NO public rate card. It's onboarded
+ *   commercially per company, so the honest label is "on request" rather
+ *   than a plausible-looking number.
+ * - USDC on Stellar: nothing. There is no acquirer taking a cut; the payer
+ *   covers the network fee, which is a fraction of a cent.
+ */
+const RAIL_FEE: Record<string, { label?: string; byMethod?: Partial<Record<Method, string>> }> = {
+  "mercadopago-ar": { label: "4,99% + IVA" },
+  "mercadopago-br": { label: "4,98%", byMethod: { link: "4,98%", qr: "0,99%" } },
+  macro: {}, // no published rate — the card shows nothing rather than a guess
+  usdc: { label: "0%" },
+};
+
+const feeLabelFor = (providerName: string, method?: Method): string | undefined => {
+  const fee = RAIL_FEE[providerName];
+  if (!fee) return undefined;
+  return (method && fee.byMethod?.[method]) ?? fee.label;
 };
 
 /** Listed as an example with nothing behind it: renders disabled, shows where a new logo would land. */
@@ -395,11 +418,31 @@ const DISABLED_PROVIDER_EXAMPLES = [
   { name: "paypal", title: "PayPal", subtitle: "USD · Global", logoUrl: "/assets/logo/paypal.webp" },
 ] as const;
 
-/** Logo files that are SQUARE and should fill their circular badge edge to edge. `mp.svg` is a 150×104 wordmark, so it stays inset. */
-const SQUARE_LOGO_FILES = new Set(["paypal.webp"]);
+/**
+ * Logo files that are SQUARE, and so should fill their circular badge edge
+ * to edge rather than sitting inset on a plate (see
+ * `PaymentMethodCard.logoFills`). `mp.svg` and `macro.png` are wordmarks —
+ * filling would crop them to an unreadable middle slice — so they stay inset.
+ */
+const SQUARE_LOGO_FILES = new Set(["paypal.webp", "stellar.webp"]);
 const logoFillsCircle = (logoUrl?: string): boolean => !!logoUrl && SQUARE_LOGO_FILES.has(logoUrl.split("/").pop()!);
 
 const initials = (name: string): string => name.slice(0, 2).toUpperCase();
+
+/**
+ * A rail's subtitle: what it charges in, and where it works.
+ *
+ * An EMPTY `regions` list is a provider saying "no country restriction", so
+ * it reads "Global" rather than being back-derived from the currencies this
+ * demo happens to price in — Stellar is a network, not a market, and
+ * claiming "Argentina, Brasil" for it would be wrong in both directions.
+ */
+function providerSubtitle(provider: PaymentProvider, lang: Lang): string {
+  const currencies = currenciesFor(provider);
+  if (provider.regions.length === 0) return `${currencies.join(", ")} · ${t(lang, "global")}`;
+  const countries = [...new Set(provider.regions)].map((code) => COUNTRY_NAME[lang][code] ?? code).join(", ");
+  return `${currencies.join(", ")} · ${countries}`;
+}
 /** Everything echoed back into server-rendered HTML goes through this. */
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -412,7 +455,12 @@ const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FLAGS_DIR = path.join(path.dirname(require.resolve("flag-icons/package.json")), "flags", "4x3");
 const LOGOS_DIR = path.join(HERE, "..", "..", "src", "react", "images");
-const LANG_FLAG: Record<Lang, string> = { en: "us", es: "es", pt: "br" };
+/**
+ * The flag each language is offered under. Spanish shows ARGENTINA, not
+ * Spain: every Spanish-speaking market this demo collects in is Latin
+ * American, and the copy is written in rioplatense ("elegí", "querés").
+ */
+const LANG_FLAG: Record<Lang, string> = { en: "us", es: "ar", pt: "br" };
 
 // ---------------------------------------------------------------------------
 // Rails
@@ -494,11 +542,51 @@ function buildUsdc(): UsdcProvider | null {
     issuer: USDC_ISSUER,
     horizonUrl: USDC_HORIZON,
     oracle: new CoinGeckoOracle({ apiKey: env("COINGECKO_API_KEY") }),
-    spread: 0.01,
-    currencies: [FiatCurrency.ARS, FiatCurrency.BRL, FiatCurrency.MXN],
-    regions: [Country.AR, Country.BR, Country.MX],
-    feeLabel: PROVIDER_FEE.usdc,
+    logoUrl: "/assets/logo/stellar.webp",
+    // No spread: this rail takes no cut (see RAIL_FEE). The payer sends the
+    // mid-market equivalent of the listed price, nothing more.
+    spread: 0,
+    // Fiat this demo prices in. `regions` stays EMPTY on purpose — Stellar
+    // is a global network, not a country's rail, and an empty list is how a
+    // provider says "no restriction" (see `providerSubtitle`).
+    currencies: [FiatCurrency.ARS, FiatCurrency.BRL],
+    regions: [],
+    feeLabel: feeLabelFor("usdc"),
     fetch: real ? undefined : usdcMock.fetchImpl,
+  });
+}
+
+/**
+ * Banco Macro's "Click de Pago" — a TEMPORARY stand-in.
+ *
+ * The bank has no public sandbox and no self-service credentials (it's
+ * onboarded commercially per company), so this runs entirely on the local
+ * fake in `examples/helpers/mock-macro`. What's real is the wiring: it goes
+ * in through `createCustomProvider` exactly as a live integration would, so
+ * swapping those three functions for HTTP calls is the whole migration.
+ */
+const macroMock = createMockMacro();
+
+function buildBancoMacro(): PaymentProvider | null {
+  if (REQUIRE_REAL_CREDENTIALS) {
+    // Nothing to credential yet — production never lists a rail it can't
+    // actually charge on.
+    skippedProviders.push("macro");
+    return null;
+  }
+  mockBackedProviders.add("macro");
+
+  return createCustomProvider({
+    name: "macro",
+    regions: [Country.AR],
+    currencies: [FiatCurrency.ARS],
+    logoUrl: "/assets/logo/macro.png",
+    createCharge: (request) => macroMock.createCharge(request),
+    getCharge: (id) => macroMock.getCharge(id),
+    findChargeByReference: (reference) => macroMock.findChargeByReference(reference),
+    // The bank's own Spanish statuses, mapped onto the normalized set. The
+    // built-in alias table doesn't know these two.
+    statusMap: { pendiente: "pending", acreditado: "approved", rechazado: "rejected" },
   });
 }
 
@@ -506,7 +594,7 @@ function buildUsdc(): UsdcProvider | null {
 const configuredRails: Array<PaymentProvider | null> = [
   buildMercadoPago("mercadopago-ar", Country.AR, FiatCurrency.ARS, env("MP_AR_ACCESS_TOKEN"), env("MP_AR_WEBHOOK_SECRET")),
   buildMercadoPago("mercadopago-br", Country.BR, FiatCurrency.BRL, env("MP_BR_ACCESS_TOKEN"), env("MP_BR_WEBHOOK_SECRET")),
-  buildMercadoPago("mercadopago-mx", Country.MX, FiatCurrency.MXN, env("MP_MX_ACCESS_TOKEN"), env("MP_MX_WEBHOOK_SECRET")),
+  buildBancoMacro(),
   buildUsdc(),
 ];
 const providers = configuredRails.filter((rail): rail is PaymentProvider => rail !== null);
@@ -514,7 +602,7 @@ const providers = configuredRails.filter((rail): rail is PaymentProvider => rail
 if (providers.length === 0) {
   console.error(
     `✘ No payment rail could be registered in production mode: none of MP_AR_ACCESS_TOKEN / MP_BR_ACCESS_TOKEN / ` +
-      `MP_MX_ACCESS_TOKEN / STELLAR_USDC_ADDRESS is set in ${ENV_FILE}.\n` +
+      `STELLAR_USDC_ADDRESS is set in ${ENV_FILE}.\n` +
       "  Production never falls back to a local simulator — run `npm run demo:ui` for that.",
   );
   process.exit(1);
@@ -529,6 +617,7 @@ const noa = new NoaPay({
 
 const isMockBacked = (providerName: string): boolean => mockBackedProviders.has(providerName);
 const isUsdc = (providerName: string): boolean => providerName === "usdc";
+const isMacro = (providerName: string): boolean => providerName === "macro";
 
 /** Fiat currencies a rail can collect. */
 const currenciesFor = (provider: PaymentProvider): string[] =>
@@ -614,7 +703,7 @@ function applicableSteps(state: ViewState): Step[] {
 
 function parseState(raw: unknown): ViewState {
   const input = (raw ?? {}) as Record<string, unknown>;
-  const lang = isLang(input.lang) ? input.lang : "en";
+  const lang = isLang(input.lang) ? input.lang : DEFAULT_LANG;
   const flow: Flow = input.flow === "checkout" ? "checkout" : "charge";
 
   const providerName =
@@ -663,11 +752,8 @@ function previousStep(state: ViewState): Step | null {
 // Rendering
 // ---------------------------------------------------------------------------
 
-const SECTION_TITLE = "font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:0 0 12px";
-const FIELD_STYLE =
-  "width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:12px;padding:13px 14px;font-size:14px;background:var(--panel);color:var(--fg);outline:none";
-const BUTTON_STYLE =
-  "width:100%;background:var(--accent);color:var(--accent-fg);border:none;border-radius:14px;padding:15px;font-size:15px;font-weight:700;cursor:pointer";
+const SECTION_TITLE =
+  "font-size:11px;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin:0 0 11.2px";
 
 /**
  * The "≈ N USDC" line under a fiat total.
@@ -693,21 +779,17 @@ async function cryptoLine(currency: string, amount: number, lang: Lang): Promise
 function providerCards(state: ViewState, onPick: string): string {
   const cards = providers
     .map((provider) => {
-      const currencies = currenciesFor(provider);
-      const countries = [...new Set(currencies.map((c) => COUNTRY_FOR_CURRENCY[c]).filter(Boolean))]
-        .map((code) => COUNTRY_NAME[state.lang][code!] ?? code!)
-        .join(", ");
       const card = renderToStaticMarkup(
         <PaymentMethodCard
           iconLabel={initials(provider.name)}
-          iconBg="#111827"
+          iconBg="var(--accent-800)"
           logoUrl={provider.logoUrl}
           logoFills={logoFillsCircle(provider.logoUrl)}
           title={providerLabel(provider.name)}
-          subtitle={`${currencies.join(", ")} · ${countries}`}
+          subtitle={providerSubtitle(provider, state.lang)}
           selected={provider.name === state.provider}
-          radioColor={provider.name === state.provider ? "var(--noa-fg, #111827)" : "var(--noa-radio, #D1D5DB)"}
-          feeLabel={provider.feeLabel ?? PROVIDER_FEE[provider.name]}
+          radioColor={provider.name === state.provider ? "var(--accent)" : "var(--noa-radio)"}
+          feeLabel={feeLabelFor(provider.name, provider.name === state.provider ? state.method : undefined)}
           feeCaption={t(state.lang, "feeCaption")}
         />,
       );
@@ -726,7 +808,7 @@ function providerCards(state: ViewState, onPick: string): string {
         subtitle={p.subtitle}
         disabled
         badge={t(state.lang, "comingSoon")}
-        badgeColor="#6B7280"
+        badgeColor="var(--muted)"
       />,
     ),
   ).join("");
@@ -745,7 +827,7 @@ function methodRows(state: ViewState, onPick: string): string {
         <PaymentOptionRow
           label={t(state.lang, METHOD_LABEL_KEY[method])}
           selected={method === state.method}
-          radioColor={method === state.method ? "var(--accent)" : "var(--noa-radio, #D1D5DB)"}
+          radioColor={method === state.method ? "var(--accent)" : "var(--noa-radio)"}
         />,
       );
       // `PaymentOptionRow`'s own `badge` is a fixed set of brand marks
@@ -764,7 +846,7 @@ function currencyRows(state: ViewState, onPick: string): string {
         <PaymentOptionRow
           label={`${CURRENCY_NAME[state.lang][currency] ?? currency} (${currency})`}
           selected={currency === state.currency}
-          radioColor={currency === state.currency ? "var(--accent)" : "var(--noa-radio, #D1D5DB)"}
+          radioColor={currency === state.currency ? "var(--accent)" : "var(--noa-radio)"}
         />,
       );
       return `<div class="pickable" onclick="${onPick}('currency','${currency}')">${row}</div>`;
@@ -811,7 +893,7 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
     ? [
         { label: "Send exactly", value: `${payment.deposit.amount} ${payment.deposit.asset}`, copyable: true },
         { label: "To address", value: payment.deposit.accountNumber ?? "", copyable: true },
-        { label: "Memo (required)", value: payment.deposit.reference ?? "", copyable: true, valueColor: "#B45309" },
+        { label: "Memo (required)", value: payment.deposit.reference ?? "", copyable: true, valueColor: "var(--accent)" },
         { label: "Network", value: payment.deposit.network ?? "" },
       ]
     : // A native QR is a payload the payer can also paste into their banking
@@ -887,12 +969,12 @@ async function renderAmountStep(state: ViewState): Promise<string> {
   const usdc = isUsdc(state.provider);
 
   return `<label class="field-label">${t(lang, "amountLabel")} (${state.currency})</label>
-    <input id="amount" type="number" min="0" step="0.01" value="${value}" style="${FIELD_STYLE}" />
+    <input id="amount" type="number" min="0" step="0.01" value="${value}" class="input" />
     ${usdc ? "" : `<label class="field-label" style="margin-top:16px">${t(lang, "emailLabel")}</label>
-    <input id="email" type="email" value="${escapeHtml(state.email)}" placeholder="${t(lang, "emailPlaceholder")}" style="${FIELD_STYLE}" />`}
+    <input id="email" type="email" value="${escapeHtml(state.email)}" placeholder="${t(lang, "emailPlaceholder")}" class="input" />`}
     ${await cryptoLine(state.currency, Number(value), lang)}
     ${error}
-    <button id="payBtn" onclick="charge()" style="${BUTTON_STYLE};margin-top:20px">${t(lang, "chargeNow")}</button>`;
+    <button id="payBtn" onclick="charge()" class="btn btn-primary btn-block" style="margin-top:22.4px">${t(lang, "chargeNow")}</button>`;
 }
 
 async function renderChargeFlow(state: ViewState): Promise<string> {
@@ -957,10 +1039,10 @@ function renderCheckoutColumn(state: ViewState): string {
     ${methodRows(state, "set")}
 
     <label class="field-label" style="margin-top:24px">${t(lang, "emailLabel")}</label>
-    <input id="email" type="email" value="${escapeHtml(state.email)}" placeholder="${t(lang, "emailPlaceholder")}" style="${FIELD_STYLE};margin-bottom:16px" />
+    <input id="email" type="email" value="${escapeHtml(state.email)}" placeholder="${t(lang, "emailPlaceholder")}" class="input" style="margin-bottom:16.8px" />
 
     ${error}
-    <button id="payBtn" onclick="charge()" style="${BUTTON_STYLE}">${t(lang, "payNow")} ${formatFiat(cartTotal(state.currency), state.currency)}</button>
+    <button id="payBtn" onclick="charge()" class="btn btn-primary btn-block">${t(lang, "payNow")} ${formatFiat(cartTotal(state.currency), state.currency)}</button>
   </section>`;
 }
 
@@ -1027,11 +1109,10 @@ const actions: Record<string, (payload: Record<string, unknown>) => Promise<unkn
     if (!Number.isFinite(amount) || amount <= 0) {
       return reply({ ...state, error: t(lang, "amountRequired") });
     }
-    // The USDC rail has no payer email to send a receipt to — it's a transfer,
-    // not a hosted checkout — so it's only required where it's actually used.
-    if (!isUsdc(provider.name) && (!email || !email.includes("@"))) {
-      return reply({ ...state, error: t(lang, "emailRequired") });
-    }
+    // The email is OPTIONAL on every rail. Mercado Pago needs some payer
+    // address for a PIX charge, and each account carries a
+    // `defaultPayerEmail` for exactly that, so leaving the field blank is a
+    // supported choice rather than a validation to fail on.
 
     try {
       const payment = await noa.createPayment({
@@ -1073,12 +1154,14 @@ const actions: Record<string, (payload: Record<string, unknown>) => Promise<unkn
       throw new Error(
         isUsdc(order.provider)
           ? "This rail watches a real Stellar account — the USDC has to actually be sent."
-          : `"${order.provider}" is backed by a real Mercado Pago account — payments there can only be made for real.`,
+          : `"${order.provider}" is backed by a real account — payments there can only be made for real.`,
       );
     }
 
     if (isUsdc(order.provider)) {
       usdcMock.pay(order.payment.reference, order.payment.deposit?.amount ?? "0");
+    } else if (isMacro(order.provider)) {
+      macroMock.pay(order.payment.id);
     } else {
       mp.pay(order.payment.id);
     }
@@ -1206,7 +1289,7 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
 const FIRST_PROVIDER = providers[0]!;
 const INITIAL_STATE: ViewState = {
   flow: "charge",
-  lang: "en",
+  lang: DEFAULT_LANG,
   step: "provider",
   provider: FIRST_PROVIDER.name,
   currency: currenciesFor(FIRST_PROVIDER)[0]!,
@@ -1230,8 +1313,6 @@ const LANG_JSON = JSON.stringify(
     code: lang,
     name: t(lang, "langName"),
     flag: LANG_FLAG[lang],
-    tagline: t(lang, "tagline"),
-    poweredBy: t(lang, "poweredBy"),
     creating: t(lang, "creating"),
     flowCharge: t(lang, "flowCharge"),
     flowCheckout: t(lang, "flowCheckout"),
@@ -1247,41 +1328,100 @@ const PAGE = /* html */ `<!doctype html>
 <title>NOA Pay — demo</title>
 <style>
   * { box-sizing: border-box; }
+
+  /* ---------------------------------------------------------------------
+     Design tokens, taken verbatim from the NOA Pay design system: the two
+     tonal ramps (neutral + accent) generated in OKLCH on one shared
+     lightness scale, so the same step of either role matches the other in
+     visual value. Only the ROLE assignments below differ per theme — the
+     ramps themselves are theme-independent, which is what keeps a card and
+     a button in step when the theme flips.
+     --------------------------------------------------------------------- */
   :root {
-    --bg: #F1F2F4; --fg: #111827; --muted: #6B7280; --panel: #fff; --border: #E5E7EB;
-    --accent: #111827; --accent-fg: #fff; --shadow: 0 24px 60px rgba(17,24,39,.10);
-    /* noa-pay/react screens read these (light-mode fallbacks are baked in,
-       so only the dark overrides below are strictly required). */
-    --noa-fg: #111827; --noa-muted: #6B7280; --noa-panel: #fff; --noa-bg-soft: #F7F7F8;
-    --noa-border: #E5E7EB; --noa-surface-alt: #F3F4F6; --noa-radio: #D1D5DB;
-    --noa-button-bg: #111827; --noa-button-fg: #fff;
+    --neutral-100: #f3f5fe; --neutral-200: #e4e7f5; --neutral-300: #cfd3e5;
+    --neutral-400: #b2b6ca; --neutral-500: #9397ab; --neutral-600: #75798c;
+    --neutral-700: #595d6c; --neutral-800: #3f424d; --neutral-900: #292b31;
+
+    --accent-100: #f5f4ff; --accent-200: #e7e5fe; --accent-300: #d2cefd;
+    --accent-400: #b5abfc; --accent-500: #968ae0; --accent-600: #796cbf;
+    --accent-700: #5d5294; --accent-800: #423a6a; --accent-900: #2b2741;
+
+    --radius-sm: 4px; --radius-md: 8px; --radius-lg: 14px;
+    --font-body: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+    /* The kit reads these (see noa-pay/react's doc comment): one font and
+       one radius scale for the demo chrome AND the components inside it, so
+       a card rendered by the SDK and a button rendered here are the same
+       shape. Mapped onto the design system's own 4/8/14 steps. */
+    --noa-font: var(--font-body);
+    --noa-radius-sm: var(--radius-sm);
+    --noa-radius-md: var(--radius-md);
+    --noa-radius-lg: var(--radius-lg);
+    --noa-radius-xl: var(--radius-lg);
+
+    /* Light roles. The design system is dark-first, so this is the ramp read
+       from the other end: paper grounds, ink text, the accent stepped down
+       to accent-600 where it has to carry contrast against white. */
+    --bg: var(--neutral-200);
+    --panel: #ffffff;
+    --panel-soft: var(--neutral-100);
+    --fg: var(--neutral-900);
+    --muted: var(--neutral-600);
+    --border: var(--neutral-300);
+    --accent: var(--accent-600);
+    --accent-soft: var(--accent-200);
+    --accent-fg: #ffffff;
+    --shadow-sm: 0 0 0 1px var(--neutral-300);
+    --shadow: 0 0 0 1px var(--neutral-300), 0 16px 40px rgba(41,43,49,.10);
+
+    /* noa-pay/react screens read these. */
+    --noa-fg: var(--fg); --noa-muted: var(--muted); --noa-panel: var(--panel);
+    --noa-bg-soft: var(--panel-soft); --noa-border: var(--border);
+    --noa-surface-alt: var(--neutral-200); --noa-radio: var(--neutral-400);
+    --noa-button-bg: var(--accent); --noa-button-fg: var(--accent-fg);
   }
+
+  /* Dark roles — the design system's own ground, surface, text and accent,
+     plus its elevation recipe: a hairline edge and ambient darkness rather
+     than a tinted drop shadow. */
   html[data-theme="dark"] {
-    --bg: #0B0D12; --fg: #F3F4F6; --muted: #9AA1AC; --panel: #151922; --border: #262C38;
-    --accent: #6366F1; --accent-fg: #fff; --shadow: 0 24px 60px rgba(0,0,0,.45);
-    --noa-fg: #F3F4F6; --noa-muted: #9AA1AC; --noa-panel: #151922; --noa-bg-soft: #11151D;
-    --noa-border: #262C38; --noa-surface-alt: #1C2029; --noa-radio: #3A4150;
-    --noa-button-bg: #6366F1; --noa-button-fg: #fff;
+    --bg: #161826;
+    --panel: #232532;
+    --panel-soft: #1c1e2b;
+    --fg: #e9e9ed;
+    --muted: var(--neutral-500);
+    --border: var(--neutral-800);
+    --accent: #9184d9;
+    --accent-soft: var(--accent-900);
+    --accent-fg: #161826;
+    --shadow-sm: 0 0 0 1px var(--neutral-800);
+    --shadow: 0 0 0 1px var(--neutral-700), 0 16px 40px rgba(0,0,0,.65);
+
+    --noa-fg: var(--fg); --noa-muted: var(--muted); --noa-panel: var(--panel);
+    --noa-bg-soft: var(--panel-soft); --noa-border: var(--border);
+    --noa-surface-alt: #2c2f3d; --noa-radio: var(--neutral-700);
+    --noa-button-bg: var(--accent); --noa-button-fg: var(--accent-fg);
   }
   body {
     margin: 0; background: var(--bg); color: var(--fg);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-family: var(--font-body);
     min-height: 100vh; padding: 24px 16px 96px;
+    -webkit-font-smoothing: antialiased;
   }
   header {
-    max-width: 980px; margin: 0 auto 20px; display: flex; align-items: center;
-    justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    max-width: 980px; margin: 0 auto 22.4px; display: flex; align-items: center;
+    justify-content: space-between; gap: 16.8px; flex-wrap: wrap;
   }
-  .brand { display: flex; align-items: baseline; gap: 10px; }
-  .brand b { font-size: 20px; letter-spacing: -.02em; }
-  .brand span { font-size: 13px; color: var(--muted); }
-  .tools { display: flex; align-items: center; gap: 8px; }
+  .brand { display: flex; align-items: baseline; gap: 8.4px; }
+  .brand b { font-size: 20px; font-weight: 500; letter-spacing: -0.015em; }
+  .tools { display: flex; align-items: center; gap: 8.4px; }
   .iconbtn {
-    display: inline-flex; align-items: center; gap: 8px; background: var(--panel); color: var(--fg);
-    border: 1px solid var(--border); border-radius: 999px; padding: 8px 14px;
-    font-size: 13px; font-weight: 600; cursor: pointer; line-height: 1;
+    display: inline-flex; align-items: center; gap: 8.4px; background: var(--panel); color: var(--fg);
+    border: none; border-radius: 999px; padding: 8.4px 14px;
+    font-size: 13px; font-weight: 500; cursor: pointer; line-height: 1;
+    box-shadow: var(--shadow-sm); transition: box-shadow .15s ease;
   }
-  .iconbtn:hover { border-color: var(--accent); }
+  .iconbtn:hover { box-shadow: inset 0 0 0 1px var(--accent); }
   .iconbtn img { width: 18px; height: 13px; border-radius: 2px; display: block; }
   .iconbtn svg { width: 16px; height: 16px; display: block; }
   .iconbtn.square { padding: 9px; }
@@ -1290,14 +1430,14 @@ const PAGE = /* html */ `<!doctype html>
 
   .menu { position: relative; }
   .menu ul {
-    position: absolute; right: 0; top: calc(100% + 8px); margin: 0; padding: 6px; list-style: none;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    position: absolute; right: 0; top: calc(100% + 8.4px); margin: 0; padding: 5.6px; list-style: none;
+    background: var(--panel); border-radius: var(--radius-lg);
     box-shadow: var(--shadow); display: none; z-index: 30; min-width: 168px;
   }
   .menu.open ul { display: block; }
   .menu li {
-    display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 10px;
-    font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    display: flex; align-items: center; gap: 8.4px; padding: 8.4px 11.2px; border-radius: var(--radius-md);
+    font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
   }
   .menu li:hover { background: var(--noa-surface-alt); }
   .menu li img { width: 18px; height: 13px; border-radius: 2px; }
@@ -1306,65 +1446,95 @@ const PAGE = /* html */ `<!doctype html>
   .menu li.active svg { color: var(--accent); }
 
   main {
-    max-width: 980px; margin: 0 auto; background: var(--panel); border: 1px solid var(--border);
-    border-radius: 28px; box-shadow: var(--shadow); overflow: hidden;
+    max-width: 980px; margin: 0 auto; background: var(--panel);
+    border-radius: 22.4px; box-shadow: var(--shadow); overflow: hidden;
   }
   main.narrow { max-width: 520px; }
   #view { transition: opacity .18s ease, transform .18s ease; }
   #view.swap { opacity: 0; transform: translateY(6px); }
   #view.checkout { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
-  .col { padding: 28px; min-width: 0; }
-  .col--order { background: var(--noa-bg-soft); border-right: 1px solid var(--border); }
+  .col { padding: 22.4px; min-width: 0; }
+  .col--order { background: var(--panel-soft); box-shadow: inset -1px 0 0 var(--border); }
   @media (max-width: 820px) {
     #view.checkout { grid-template-columns: 1fr; }
-    .col--order { border-right: none; border-bottom: 1px solid var(--border); }
-    .col { padding: 22px; }
+    .col--order { box-shadow: inset 0 -1px 0 var(--border); }
   }
 
-  .card { padding: 28px; }
-  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-  .card h1 { font-size: 21px; margin: 0 0 4px; text-align: center; letter-spacing: -.02em; }
-  .card .sub { color: var(--muted); margin: 0 0 22px; font-size: 13px; text-align: center; }
-  .back { background: none; border: none; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; padding: 0; }
+  .card { padding: 22.4px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 11.2px; }
+  .card h1 { font-size: 21px; font-weight: 500; margin: 0 0 2.8px; text-align: center; letter-spacing: -0.015em; }
+  .card .sub { color: var(--muted); margin: 0 0 22.4px; font-size: 13px; text-align: center; }
+  .back { background: none; border: none; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; padding: 0; }
   .back:hover { color: var(--fg); }
-  .counter { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
-  .dots { display: flex; gap: 5px; justify-content: center; margin-bottom: 18px; }
-  .dot { width: 24px; height: 3px; border-radius: 2px; background: var(--border); transition: background .2s ease; }
+  .counter { font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
+  .dots { display: flex; gap: 5.6px; justify-content: center; margin-bottom: 16.8px; }
+  .dot { width: 24px; height: 3px; border-radius: var(--radius-sm); background: var(--border); transition: background .2s ease; }
   .dot.active { background: var(--accent); }
   .step-label {
-    font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase;
-    letter-spacing: .06em; margin-bottom: 12px;
+    font-size: 11px; font-weight: 500; color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.1em; margin-bottom: 11.2px;
   }
 
-  .stack { display: flex; flex-direction: column; gap: 8px; }
-  .rule { height: 1px; background: var(--border); margin: 18px 0 12px; }
-  .pickable { cursor: pointer; border-radius: 16px; transition: transform .12s ease; }
+  .stack { display: flex; flex-direction: column; gap: 8.4px; }
+  .rule { height: 1px; background: var(--border); margin: 16.8px 0 11.2px; }
+  .pickable { cursor: pointer; border-radius: var(--radius-lg); transition: transform .12s ease; }
   .pickable:hover { transform: translateY(-1px); }
   .pickable:active { transform: none; }
-  .hint { margin: 6px 0 0 24px; font-size: 12px; color: var(--muted); }
-  .field-label { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
-  .crypto-note { font-size: 12px; color: var(--muted); text-align: right; margin-top: 8px; }
-  .error { color: #DC2626; font-size: 13px; margin: 14px 0 0; }
+  .hint { margin: 5.6px 0 0 22.4px; font-size: 12px; color: var(--muted); }
+  .field-label { display: block; font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 5.6px; }
+  .crypto-note { font-size: 12px; color: var(--muted); text-align: right; margin-top: 8.4px; }
+  .error { color: #b5abfc; font-size: 13px; margin: 11.2px 0 0; }
+  html:not([data-theme="dark"]) .error { color: #b0343f; }
   .warn {
-    margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; font-size: 12px; line-height: 1.5;
-    color: #B45309; background: rgba(180,83,9,.08); border: 1px solid rgba(180,83,9,.22);
+    margin: 11.2px 0 0; padding: 11.2px 14px; border-radius: var(--radius-lg); font-size: 12px; line-height: 1.5;
+    color: var(--accent); background: var(--accent-soft);
   }
+  /* --- buttons & inputs, per the design system -------------------------
+     The primary button is OUTLINED: accent text and an accent border on a
+     transparent ground, filling only on hover with a low-percentage mix of
+     the accent itself. The secondary/ghost pair follows the same shape with
+     the divider and the text color standing in for the accent. */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5.6px;
+    cursor: pointer; text-decoration: none; font-family: var(--font-body);
+    font-weight: 500; font-size: 14px; line-height: 1.2; color: var(--fg);
+    background: transparent; border: 1px solid transparent;
+    padding: 11.2px 14px; border-radius: var(--radius-md);
+    transition: background .14s ease, border-color .14s ease;
+  }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-primary { color: var(--accent); border-color: var(--accent); }
+  .btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .btn-block { width: 100%; }
+
+  .input {
+    width: 100%; box-sizing: border-box; min-height: 36px; padding: 11.2px 14px;
+    font: inherit; font-size: 14px; font-family: var(--font-body);
+    color: var(--fg); caret-color: var(--accent);
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-md); outline: none;
+  }
+  .input:hover { border-color: color-mix(in srgb, var(--fg) 45%, transparent); }
+  .input:focus { border-color: var(--accent); }
+
   .ghost {
-    display: block; width: 100%; margin-top: 14px; background: transparent; color: var(--muted);
-    border: 1px solid var(--border); border-radius: 14px; padding: 12px;
-    font-size: 13px; font-weight: 600; cursor: pointer;
+    display: block; width: 100%; margin-top: 11.2px; background: transparent; color: var(--muted);
+    border: 1px solid var(--border); border-radius: var(--radius-md); padding: 11.2px;
+    font-size: 14px; font-weight: 500; cursor: pointer; font-family: var(--font-body);
+    transition: background .14s ease;
   }
-  .ghost:hover { color: var(--fg); }
-  .note { margin-top: 18px; padding: 14px; border: 1px dashed var(--border); border-radius: 16px; }
-  .note p { margin: 8px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .ghost:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 7%, transparent); }
+  .ghost:active { background: color-mix(in srgb, var(--fg) 14%, transparent); }
+  .note { margin-top: 16.8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+  .note p { margin: 8.4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
   .note .ghost { margin-top: 0; }
-  input:focus { border-color: var(--accent); }
-  button[disabled] { opacity: .6; cursor: default; }
+  button[disabled] { opacity: .45; cursor: not-allowed; }
 
   /* Flow picker — the round button in the bottom-right corner. */
-  .fab { position: fixed; right: 22px; bottom: 22px; z-index: 40; }
+  .fab { position: fixed; right: 22.4px; bottom: 22.4px; z-index: 40; }
   .fab > button {
-    width: 54px; height: 54px; border-radius: 50%; border: 1px solid var(--border);
+    width: 54px; height: 54px; border-radius: 50%; border: none;
     background: var(--accent); color: var(--accent-fg); cursor: pointer;
     box-shadow: var(--shadow); display: flex; align-items: center; justify-content: center;
     transition: transform .15s ease;
@@ -1372,34 +1542,32 @@ const PAGE = /* html */ `<!doctype html>
   .fab > button:hover { transform: translateY(-2px); }
   .fab > button svg { width: 22px; height: 22px; }
   .fab ul {
-    position: absolute; right: 0; bottom: calc(100% + 10px); margin: 0; padding: 6px; list-style: none;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
-    box-shadow: var(--shadow); display: none; min-width: 210px;
+    position: absolute; right: 0; bottom: calc(100% + 11.2px); margin: 0; padding: 5.6px; list-style: none;
+    background: var(--panel); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow); display: none; min-width: 226px;
   }
   .fab.open ul { display: block; }
   .fab .fab-title {
-    font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;
-    letter-spacing: .06em; padding: 8px 11px 6px;
+    font-size: 11px; font-weight: 500; color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.1em; padding: 8.4px 11.2px 5.6px;
   }
   .fab li {
-    display: flex; align-items: center; gap: 10px; padding: 10px 11px; border-radius: 12px;
-    font-size: 13px; font-weight: 600; cursor: pointer; color: var(--fg);
+    display: flex; align-items: center; gap: 8.4px; padding: 11.2px; border-radius: var(--radius-md);
+    font-size: 13px; font-weight: 500; cursor: pointer; color: var(--fg);
   }
   .fab li:hover { background: var(--noa-surface-alt); }
   .fab li svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
   .fab li.active { color: var(--accent); }
   .fab li.active svg { color: var(--accent); }
-
-  footer { max-width: 980px; margin: 18px auto 0; text-align: center; font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand"><b>NOA Pay</b><span id="tagline">${t("en", "tagline")}</span></div>
+  <div class="brand"><b>NOA Pay</b></div>
   <div class="tools">
     <div class="menu" id="langMenu">
       <button class="iconbtn" onclick="toggleMenu(event,'langMenu')">
-        <img id="langFlag" src="/assets/flag/us.svg" alt="" /><span id="langName">${t("en", "langName")}</span>
+        <img id="langFlag" src="/assets/flag/${LANG_FLAG[DEFAULT_LANG]}.svg" alt="" /><span id="langName">${t(DEFAULT_LANG, "langName")}</span>
         <span class="chev">${ICON_CHEVRON}</span>
       </button>
       <ul id="langList"></ul>
@@ -1409,13 +1577,12 @@ const PAGE = /* html */ `<!doctype html>
 </header>
 
 <main id="shell" class="narrow"><div id="view">${INITIAL_VIEW}</div></main>
-<footer id="poweredBy">${t("en", "poweredBy")}</footer>
 
 <div class="fab" id="fab">
   <ul>
-    <li class="fab-title" id="fabTitle" style="cursor:default">${t("en", "chooseFlow")}</li>
-    <li id="fabCharge" onclick="setFlow('charge')">${ICON_CHARGE}<span>${t("en", "flowCharge")}</span></li>
-    <li id="fabCheckout" onclick="setFlow('checkout')">${ICON_STORE}<span>${t("en", "flowCheckout")}</span></li>
+    <li class="fab-title" id="fabTitle" style="cursor:default">${t(DEFAULT_LANG, "chooseFlow")}</li>
+    <li id="fabCharge" onclick="setFlow('charge')">${ICON_CHARGE}<span>${t(DEFAULT_LANG, "flowCharge")}</span></li>
+    <li id="fabCheckout" onclick="setFlow('checkout')">${ICON_STORE}<span>${t(DEFAULT_LANG, "flowCheckout")}</span></li>
   </ul>
   <button onclick="toggleMenu(event,'fab')" aria-label="Switch flow">${ICON_FLOWS}</button>
 </div>
@@ -1539,8 +1706,6 @@ const PAGE = /* html */ `<!doctype html>
     var l = lang();
     document.getElementById('langFlag').src = '/assets/flag/' + l.flag + '.svg';
     document.getElementById('langName').textContent = l.name;
-    document.getElementById('tagline').textContent = l.tagline;
-    document.getElementById('poweredBy').textContent = l.poweredBy;
     document.getElementById('fabTitle').textContent = l.chooseFlow;
     document.querySelector('#fabCharge span').textContent = l.flowCharge;
     document.querySelector('#fabCheckout span').textContent = l.flowCheckout;

@@ -36,12 +36,12 @@ export function TransactionDetails({
   onDownload,
 }: TransactionDetailsProps) {
   return (
-    <div style={{ ...screenCardStyle, fontFamily: "Helvetica, Arial, sans-serif", background: "#F4F6F5", borderRadius: 24, padding: 20, color: "#0F3D2E" }}>
+    <div style={{ ...screenCardStyle, fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "#F4F6F5", borderRadius: "var(--noa-radius-xl, 24px)", padding: 20, color: "#0F3D2E" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "center", paddingBottom: 12 }}>
         <span style={{ fontSize: 16, fontWeight: 700, color: "#111827" }}>{t(locale, "transactionDetails")}</span>
       </div>
 
-      <div style={{ background: "#fff", borderRadius: 16, padding: 20, marginTop: 12 }}>
+      <div style={{ background: "#fff", borderRadius: "var(--noa-radius-lg, 16px)", padding: 20, marginTop: 12 }}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingBottom: 16, borderBottom: "1px dashed #E5E7EB" }}>
           <div
             style={{
@@ -70,7 +70,7 @@ export function TransactionDetails({
           <Row label={t(locale, "category")} value={category} />
           <Row label={t(locale, "orderNumberLabel")} value={orderNumber} />
           <div style={{ fontSize: 14, fontWeight: 600, color: "#111827", marginTop: 12, marginBottom: 8 }}>{t(locale, "cardHolder")}</div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#F4F6F5", borderRadius: 12, padding: "10px 14px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#F4F6F5", borderRadius: "var(--noa-radius-md, 12px)", padding: "10px 14px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <div
                 style={{
@@ -101,14 +101,14 @@ export function TransactionDetails({
         <button
           type="button"
           onClick={onBackToHome}
-          style={{ flex: 1, background: "#fff", border: "1px solid #D1D5DB", borderRadius: 16, padding: 14, fontSize: 14, fontWeight: 700, color: "#111827", cursor: "pointer" }}
+          style={{ flex: 1, background: "#fff", border: "1px solid #D1D5DB", borderRadius: "var(--noa-radius-lg, 16px)", padding: 14, fontSize: 14, fontWeight: 700, color: "#111827", cursor: "pointer" }}
         >
           {t(locale, "backToHome")}
         </button>
         <button
           type="button"
           onClick={onDownload}
-          style={{ flex: 1, background: "#8FC7BC", border: "none", borderRadius: 16, padding: 14, fontSize: 14, fontWeight: 700, color: "#fff", cursor: "pointer" }}
+          style={{ flex: 1, background: "#8FC7BC", border: "none", borderRadius: "var(--noa-radius-lg, 16px)", padding: 14, fontSize: 14, fontWeight: 700, color: "#fff", cursor: "pointer" }}
         >
           {t(locale, "download")}
         </button>

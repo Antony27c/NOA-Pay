@@ -32,7 +32,7 @@ export function OrderThankYou({
   onBackToHome,
 }: OrderThankYouProps) {
   return (
-    <div style={{ ...screenCardStyle, fontFamily: "Helvetica, Arial, sans-serif", background: "#F4F6F5", borderRadius: 24, padding: 20, color: "#111827" }}>
+    <div style={{ ...screenCardStyle, fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "#F4F6F5", borderRadius: "var(--noa-radius-xl, 24px)", padding: 20, color: "#111827" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <button type="button" onClick={onBack} aria-label={t(locale, "back")} style={{ background: "none", border: "none", fontSize: 18, cursor: onBack ? "pointer" : "default" }}>
           ←
@@ -44,7 +44,7 @@ export function OrderThankYou({
 
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 16 }}>
         <div style={{ width: 76, height: 76, borderRadius: "50%", background: "#DCEEE9", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <div style={{ width: 44, height: 44, borderRadius: 8, border: "2px solid #0D9488", position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <div style={{ width: 44, height: 44, borderRadius: "var(--noa-radius-sm, 8px)", border: "2px solid #0D9488", position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
             <div
               style={{
                 width: 20,
@@ -67,7 +67,7 @@ export function OrderThankYou({
         <div style={{ fontSize: 13, color: "#9CA3AF", marginTop: 4 }}>{t(locale, "orderProcessed")}</div>
       </div>
 
-      <div style={{ background: "#fff", borderRadius: 16, padding: 20, marginTop: 20 }}>
+      <div style={{ background: "#fff", borderRadius: "var(--noa-radius-lg, 16px)", padding: 20, marginTop: 20 }}>
         <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 10 }}>{t(locale, "orderDetails")}</div>
         <Row label={t(locale, "numberOrder")} value={orderNumber} />
         <Row label={t(locale, "orderDate")} value={orderDate} />
@@ -90,7 +90,7 @@ export function OrderThankYou({
       <button
         type="button"
         onClick={onBackToHome}
-        style={{ width: "100%", background: "#8FC7BC", border: "none", borderRadius: 16, padding: 16, fontSize: 15, fontWeight: 700, color: "#fff", marginTop: 20, cursor: "pointer" }}
+        style={{ width: "100%", background: "#8FC7BC", border: "none", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16, fontSize: 15, fontWeight: 700, color: "#fff", marginTop: 20, cursor: "pointer" }}
       >
         {t(locale, "backToHome")}
       </button>

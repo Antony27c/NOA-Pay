@@ -9,13 +9,13 @@ export function DetailRow2({ label, value }: DetailRow2Props) {
     <div
       style={{
         background: "#fff",
-        borderRadius: 14,
+        borderRadius: "var(--noa-radius-lg, 14px)",
         padding: 14,
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
         gap: 10,
-        fontFamily: "Helvetica, Arial, sans-serif",
+        fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)",
       }}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
