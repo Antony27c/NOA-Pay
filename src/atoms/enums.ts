@@ -17,11 +17,15 @@
  */
 
 // ---------------------------------------------------------------------------
-// FiatCurrency — ISO 4217 codes for every market this library can collect in
-// (Mercado Pago's seven). A custom provider can accept any other code.
+// FiatCurrency — ISO 4217 codes for every market this library can collect in:
+// Mercado Pago's seven, plus USD for the rails that aren't tied to a Latin
+// American market at all (a stablecoin is priced in dollars everywhere, so
+// `UsdcProvider` collects in USD wherever the payer happens to be). A custom
+// provider can accept any other code.
 // ---------------------------------------------------------------------------
 
 export const FiatCurrency = {
+  USD: "USD",
   ARS: "ARS",
   BRL: "BRL",
   MXN: "MXN",

@@ -167,7 +167,9 @@ describe("NoaPay — createPayment", () => {
       mercadopago: {
         accounts: {
           ARS: { accessToken: "TEST-ar-token" },
-          BRL: { accessToken: "TEST-br-token", defaultPayerEmail: "buyer@example.com.br" },
+          // `sandbox: false` because PIX is a production-only rail — the
+          // provider refuses it on test credentials.
+          BRL: { accessToken: "TEST-br-token", defaultPayerEmail: "buyer@example.com.br", sandbox: false },
         },
         fetch: merged,
       },

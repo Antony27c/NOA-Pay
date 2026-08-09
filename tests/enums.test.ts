@@ -11,10 +11,14 @@ import {
 } from "@/atoms/enums";
 
 describe("FiatCurrency", () => {
-  it("covers every Mercado Pago market", () => {
+  it("covers every Mercado Pago market, plus USD for the market-agnostic rails", () => {
     expect(Object.values(FiatCurrency).sort()).toEqual(
-      ["ARS", "BRL", "CLP", "COP", "MXN", "PEN", "UYU"].sort(),
+      ["USD", "ARS", "BRL", "CLP", "COP", "MXN", "PEN", "UYU"].sort(),
     );
+  });
+
+  it("has no Country counterpart for USD — it isn't one market's currency", () => {
+    expect(Object.keys(Country)).not.toContain("US");
   });
 });
 

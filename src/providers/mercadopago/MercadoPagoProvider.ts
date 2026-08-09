@@ -289,13 +289,6 @@ export class MercadoPagoProvider implements PaymentProvider {
    */
   async createPixCharge(request: MercadoPagoPixChargeRequest): Promise<Charge> {
     const account = this.#accountFor(FiatCurrency.BRL);
-    if (account.sandbox) {
-      throw new ProviderError(
-        this.name,
-        "PIX is not available on Mercado Pago sandbox/test accounts — it requires a production account with the " +
-          "Payments API scope enabled. Use createPaymentLink() to test the BRL rail in sandbox instead.",
-      );
-    }
     return this.#createPixCharge({ ...request, currency: FiatCurrency.BRL, method: "qr" }, account);
   }
 
@@ -343,8 +336,23 @@ export class MercadoPagoProvider implements PaymentProvider {
     };
   }
 
-  /** PIX payment (BRL) → EMV QR string + base64 image. */
+  /**
+   * PIX payment (BRL) → EMV QR string + base64 image.
+   *
+   * The sandbox check lives HERE rather than on the public
+   * {@link createPixCharge}, so it also covers the generic
+   * `createCharge({ method: "qr", currency: "BRL" })` route the engine takes
+   * — otherwise going through `NoaPay` skipped the guard and got an opaque
+   * "Unauthorized use of live credentials" 401 from the API instead.
+   */
   async #createPixCharge(request: CreateChargeRequest, account: ResolvedAccount): Promise<Charge> {
+    if (account.sandbox) {
+      throw new ProviderError(
+        this.name,
+        "PIX is not available on Mercado Pago sandbox/test accounts — it requires a production account with the " +
+          "Payments API scope enabled. Use a payment link to test the BRL rail in sandbox instead.",
+      );
+    }
     const email = request.payer?.email ?? account.defaultPayerEmail;
     if (!email) {
       throw new ProviderError(

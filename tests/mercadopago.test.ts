@@ -56,7 +56,7 @@ describe("MercadoPagoProvider charges", () => {
       },
     ]);
 
-    const charge = await provider(fetchImpl).createCharge({
+    const charge = await provider(fetchImpl, { sandbox: false }).createCharge({
       amount: 500,
       currency: "BRL",
       method: "qr",
@@ -74,8 +74,23 @@ describe("MercadoPagoProvider charges", () => {
   it("requires a payer email for PIX", async () => {
     const { fetchImpl } = createMockFetch([]);
     await expect(
-      provider(fetchImpl).createCharge({ amount: 1, currency: "BRL", method: "qr", reference: "x" }),
+      provider(fetchImpl, { sandbox: false }).createCharge({ amount: 1, currency: "BRL", method: "qr", reference: "x" }),
     ).rejects.toThrow(/payer email/i);
+  });
+
+  it("refuses PIX on a sandbox account, on BOTH routes into it", async () => {
+    const { fetchImpl, requests } = createMockFetch([]);
+    const sandbox = provider(fetchImpl, { sandbox: true, defaultPayerEmail: "b@example.com.br" });
+
+    // The dedicated method...
+    await expect(sandbox.createPixCharge({ amount: 10, reference: "a" })).rejects.toThrow(/not available on Mercado Pago sandbox/);
+    // ...and the generic one the engine goes through, which used to slip
+    // past the guard and get an opaque 401 from the API instead.
+    await expect(
+      sandbox.createCharge({ amount: 10, currency: "BRL", method: "qr", reference: "b" }),
+    ).rejects.toThrow(/not available on Mercado Pago sandbox/);
+
+    expect(requests).toHaveLength(0); // refused before anything is sent
   });
 
   it("falls back to a payment link for QR in regions without a POS", async () => {
@@ -535,6 +550,7 @@ describe("MercadoPagoProvider multi-account (per-country credentials)", () => {
       regions: ["BR"],
       currencies: ["BRL"],
       defaultPayerEmail: "buyer@example.com.br",
+      sandbox: false, // PIX needs a production account — see the guard test above
       fetch: brFetch,
     });
 
