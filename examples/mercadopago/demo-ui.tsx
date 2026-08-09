@@ -131,12 +131,31 @@ const WEBHOOK_SECRET = "demo-mp-secret";
 // ---------------------------------------------------------------------------
 
 type Lang = "en" | "es" | "pt";
-type Flow = "charge" | "checkout";
+type Flow = "charge" | "checkout" | "pay";
 type Method = "link" | "qr" | "transfer";
 
 const STRINGS: Record<Lang, Record<string, string>> = {
   en: {
     langName: "English",
+    providerRequired: "Pick a payment rail to continue.",
+    flowPay: "Pay as the customer",
+    flowPayHint: "The payer's side: card form, then the receipt",
+    flowChargeHint: "The merchant's side: build a charge to send",
+    flowCheckoutHint: "The same charge, seen from a storefront",
+    subtitlePay: "You're the buyer now. This is what they fill in.",
+    stepCard: "Card",
+    payTitle: "Card details",
+    cardName: "Name on card",
+    cardNamePh: "J. Perez",
+    cardNumber: "Card number",
+    cardExpiry: "Expiry",
+    cardCvv: "CVV",
+    payNowCard: "Pay {amount}",
+    paying: "Processing…",
+    payingHint: "Nothing is charged: the card is never sent anywhere. The demo marks the charge paid in its local simulator, which is the same state a real payment would land in.",
+    cardRequired: "Complete every field to continue.",
+    payReal: "This rail is backed by a real account, so the payment has to be made for real — open the checkout below.",
+    amountToPay: "Amount to pay",
     brand: "NOA Pay",
     global: "Global",
 
@@ -200,6 +219,25 @@ const STRINGS: Record<Lang, Record<string, string>> = {
   },
   es: {
     langName: "Español",
+    providerRequired: "Elegí un medio de cobro para continuar.",
+    flowPay: "Pagar como cliente",
+    flowPayHint: "El lado del pagador: formulario y comprobante",
+    flowChargeHint: "El lado del comercio: armar un cobro para enviar",
+    flowCheckoutHint: "El mismo cobro, visto desde una tienda",
+    subtitlePay: "Ahora sos el comprador. Esto es lo que completa.",
+    stepCard: "Tarjeta",
+    payTitle: "Datos de la tarjeta",
+    cardName: "Nombre en la tarjeta",
+    cardNamePh: "J. Perez",
+    cardNumber: "Número de tarjeta",
+    cardExpiry: "Vencimiento",
+    cardCvv: "CVV",
+    payNowCard: "Pagar {amount}",
+    paying: "Procesando…",
+    payingHint: "No se cobra nada: la tarjeta no se manda a ningún lado. El demo marca el cobro como pagado en su simulador local, que es el mismo estado al que llegaría un pago real.",
+    cardRequired: "Completá todos los campos para continuar.",
+    payReal: "Este medio está respaldado por una cuenta real, así que el pago hay que hacerlo de verdad — abrí el checkout de abajo.",
+    amountToPay: "Monto a pagar",
     brand: "NOA Pay",
     global: "Global",
 
@@ -263,6 +301,25 @@ const STRINGS: Record<Lang, Record<string, string>> = {
   },
   pt: {
     langName: "Português",
+    providerRequired: "Escolha um meio de cobrança para continuar.",
+    flowPay: "Pagar como cliente",
+    flowPayHint: "O lado do pagador: formulário e comprovante",
+    flowChargeHint: "O lado do lojista: montar uma cobrança para enviar",
+    flowCheckoutHint: "A mesma cobrança, vista de uma loja",
+    subtitlePay: "Agora você é o comprador. É isto que ele preenche.",
+    stepCard: "Cartão",
+    payTitle: "Dados do cartão",
+    cardName: "Nome no cartão",
+    cardNamePh: "J. Silva",
+    cardNumber: "Número do cartão",
+    cardExpiry: "Validade",
+    cardCvv: "CVV",
+    payNowCard: "Pagar {amount}",
+    paying: "Processando…",
+    payingHint: "Nada é cobrado: o cartão não é enviado a lugar nenhum. O demo marca a cobrança como paga no simulador local, que é o mesmo estado a que um pagamento real chegaria.",
+    cardRequired: "Preencha todos os campos para continuar.",
+    payReal: "Este trilho é lastreado por uma conta real, então o pagamento tem de ser feito de verdade — abra o checkout abaixo.",
+    amountToPay: "Valor a pagar",
     brand: "NOA Pay",
     global: "Global",
 
@@ -647,9 +704,9 @@ const isMockBacked = (providerName: string): boolean => mockBackedProviders.has(
 const isUsdc = (providerName: string): boolean => providerName === "usdc";
 const isMacro = (providerName: string): boolean => providerName === "macro";
 
-/** Fiat currencies a rail can collect. */
-const currenciesFor = (provider: PaymentProvider): string[] =>
-  provider.currencies.length > 0 ? [...provider.currencies] : [FiatCurrency.ARS];
+/** Fiat currencies a rail can collect. `null` (no rail chosen yet) falls back to the demo's home currency. */
+const currenciesFor = (provider: PaymentProvider | null): string[] =>
+  provider && provider.currencies.length > 0 ? [...provider.currencies] : [FiatCurrency.ARS];
 
 /**
  * Methods a rail can actually build right now.
@@ -659,7 +716,8 @@ const currenciesFor = (provider: PaymentProvider): string[] =>
  * offering it on a sandbox account would be a button that always 401s. The
  * simulator implements the PIX endpoint, so mock-backed BRL keeps it.
  */
-function methodsFor(provider: PaymentProvider, currency: string): Method[] {
+function methodsFor(provider: PaymentProvider | null, currency: string): Method[] {
+  if (!provider) return ["link"];
   if (isUsdc(provider.name)) return ["transfer"];
   // Mercado Pago Brasil genuinely supports both, so both are offered. On
   // SANDBOX credentials PIX is refused by Mercado Pago itself (the direct
@@ -699,13 +757,20 @@ async function readStatus(order: DemoOrder): Promise<PaymentState | null> {
  * a single-currency, link-only rail is two screens, not four.
  */
 const CHARGE_STEPS = ["provider", "currency", "method", "amount"] as const;
-type Step = (typeof CHARGE_STEPS)[number];
+/**
+ * The payer flow's steps. It shares the rail/method choices — a buyer picks
+ * how they want to pay too — and then swaps the merchant's "how much" for
+ * the card form the buyer actually fills in.
+ */
+const PAY_STEPS = ["provider", "currency", "method", "card"] as const;
+type Step = (typeof CHARGE_STEPS)[number] | (typeof PAY_STEPS)[number];
 
 const STEP_LABEL_KEY: Record<Step, string> = {
   provider: "stepProvider",
   currency: "stepCurrency",
   method: "stepMethod",
   amount: "stepAmount",
+  card: "stepCard",
 };
 
 interface ViewState {
@@ -713,37 +778,52 @@ interface ViewState {
   lang: Lang;
   /** Charge flow only — which wizard screen is showing. */
   step: Step;
-  provider: string;
+  /** `null` until the user picks a rail — nothing is pre-selected for them. */
+  provider: string | null;
   currency: string;
   method: Method;
   /** Charge flow only. The checkout flow takes its amount from the cart. */
   amount: number | null;
   email: string;
+  /** Payer flow only — what the buyer types into the card form. Never leaves this process. */
+  card: { name: string; number: string; expiry: string; cvv: string };
   /** Set once a payment exists — swaps the view for the payment itself. */
   reference: string | null;
   error?: string;
 }
 
-/** Steps that actually have a choice to make, for this rail. */
+/** Steps that actually have a choice to make, for this rail and this flow. */
 function applicableSteps(state: ViewState): Step[] {
+  const steps: readonly Step[] = state.flow === "pay" ? PAY_STEPS : CHARGE_STEPS;
+  // Before a rail is chosen there's nothing to narrow by, so the progress
+  // dots show the flow at full length and shrink once the choice is made.
+  if (!state.provider) return [...steps];
   const provider = noa.provider(state.provider);
-  return CHARGE_STEPS.filter((step) => {
+  return steps.filter((step) => {
     if (step === "currency") return currenciesFor(provider).length > 1;
     if (step === "method") return methodsFor(provider, state.currency).length > 1;
     return true;
   });
 }
 
+/** One card field off the wire, capped and coerced. */
+function str(card: unknown, key: string): string {
+  const value = (card as Record<string, unknown> | undefined)?.[key];
+  return typeof value === "string" ? value.slice(0, 40) : "";
+}
+
 function parseState(raw: unknown): ViewState {
   const input = (raw ?? {}) as Record<string, unknown>;
   const lang = isLang(input.lang) ? input.lang : DEFAULT_LANG;
-  const flow: Flow = input.flow === "checkout" ? "checkout" : "charge";
+  const flow: Flow = input.flow === "checkout" ? "checkout" : input.flow === "pay" ? "pay" : "charge";
 
+  // Nothing is chosen for the user: with no rail picked yet, every
+  // downstream choice is still open and the wizard can only be on its first
+  // step. A stale name (a rail dropped between requests) falls back to null
+  // rather than to some other rail's settings.
   const providerName =
-    typeof input.provider === "string" && providers.some((p) => p.name === input.provider)
-      ? input.provider
-      : providers[0]!.name;
-  const provider = noa.provider(providerName);
+    typeof input.provider === "string" && providers.some((p) => p.name === input.provider) ? input.provider : null;
+  const provider = providerName ? noa.provider(providerName) : null;
 
   const currencies = currenciesFor(provider);
   const currency = typeof input.currency === "string" && currencies.includes(input.currency) ? input.currency : currencies[0]!;
@@ -752,7 +832,7 @@ function parseState(raw: unknown): ViewState {
   const method = typeof input.method === "string" && methods.includes(input.method as Method) ? (input.method as Method) : methods[0]!;
 
   const amount = typeof input.amount === "number" && Number.isFinite(input.amount) ? input.amount : null;
-  const step = (CHARGE_STEPS as readonly string[]).includes(String(input.step)) ? (input.step as Step) : "provider";
+  const step = ([...CHARGE_STEPS, ...PAY_STEPS] as readonly string[]).includes(String(input.step)) ? (input.step as Step) : "provider";
 
   return {
     flow,
@@ -763,6 +843,12 @@ function parseState(raw: unknown): ViewState {
     method,
     amount,
     email: typeof input.email === "string" ? input.email.slice(0, 120) : "",
+    card: {
+      name: str(input.card, "name"),
+      number: str(input.card, "number"),
+      expiry: str(input.card, "expiry"),
+      cvv: str(input.card, "cvv"),
+    },
     reference: typeof input.reference === "string" && orders.has(input.reference) ? input.reference : null,
     error: typeof input.error === "string" ? input.error : undefined,
   };
@@ -787,7 +873,7 @@ function previousStep(state: ViewState): Step | null {
 
 /** The system's `.card-kicker`: 10px, 0.1em, uppercase, in the accent. */
 const SECTION_TITLE =
-  "font-size:10px;font-weight:500;color:var(--accent);text-transform:uppercase;letter-spacing:.1em;margin:0 0 11.2px";
+  "font-size:12px;color:var(--pg-green-ink);text-transform:uppercase;letter-spacing:.14em;margin:0 0 12px";
 
 /**
  * The "≈ N USDC" line under a fiat total.
@@ -816,13 +902,13 @@ function providerCards(state: ViewState, onPick: string): string {
       const card = renderToStaticMarkup(
         <PaymentMethodCard
           iconLabel={initials(provider.name)}
-          iconBg="var(--accent-800)"
+          iconBg="var(--pg-band)"
           logoUrl={provider.logoUrl}
           logoFills={logoFillsCircle(provider.logoUrl)}
           title={providerLabel(provider.name, state.lang)}
           subtitle={providerSubtitle(provider, state.lang)}
           selected={provider.name === state.provider}
-          radioColor={provider.name === state.provider ? "var(--accent)" : "var(--noa-radio)"}
+          radioColor={provider.name === state.provider ? "var(--pg-green-edge)" : "var(--noa-radio)"}
           // Fee column intentionally not rendered — the published rates
           // still live in RAIL_FEE/feeLabelFor, so putting it back is
           // passing these two props again.
@@ -845,7 +931,7 @@ function providerCards(state: ViewState, onPick: string): string {
         subtitle={p.subtitle}
         disabled
         badge={t(state.lang, "comingSoon")}
-        badgeColor="var(--muted)"
+        badgeColor="var(--pg-faint)"
       />,
     ),
   ).join("");
@@ -857,33 +943,33 @@ const METHOD_LABEL_KEY: Record<Method, string> = { link: "methodLink", qr: "meth
 const METHOD_HINT_KEY: Record<Method, string> = { link: "methodLinkHint", qr: "methodQrHint", transfer: "methodTransferHint" };
 
 function methodRows(state: ViewState, onPick: string): string {
-  const provider = noa.provider(state.provider);
+  const provider = state.provider ? noa.provider(state.provider) : null;
   const rows = methodsFor(provider, state.currency)
     .map((method) => {
       const row = renderToStaticMarkup(
         <PaymentOptionRow
           label={t(state.lang, METHOD_LABEL_KEY[method])}
+          description={t(state.lang, METHOD_HINT_KEY[method])}
           selected={method === state.method}
-          radioColor={method === state.method ? "var(--accent)" : "var(--noa-radio)"}
+          radioColor={method === state.method ? "var(--pg-green-edge)" : "var(--noa-radio)"}
+          dotColor="var(--pg-green-edge)"
         />,
       );
-      // `PaymentOptionRow`'s own `badge` is a fixed set of brand marks
-      // (PayPal, Google Pay, cash), so the "what is this rail" hint goes
-      // underneath the row rather than being forced into that slot.
-      return `<div class="pickable" onclick="${onPick}('method','${method}')">${row}<p class="hint">${t(state.lang, METHOD_HINT_KEY[method])}</p></div>`;
+      return `<div class="pickable" onclick="${onPick}('method','${method}')">${row}</div>`;
     })
     .join("");
   return `<div class="stack">${rows}</div>`;
 }
 
 function currencyRows(state: ViewState, onPick: string): string {
-  const rows = currenciesFor(noa.provider(state.provider))
+  const rows = currenciesFor(state.provider ? noa.provider(state.provider) : null)
     .map((currency) => {
       const row = renderToStaticMarkup(
         <PaymentOptionRow
           label={`${CURRENCY_NAME[state.lang][currency] ?? currency} (${currency})`}
           selected={currency === state.currency}
-          radioColor={currency === state.currency ? "var(--accent)" : "var(--noa-radio)"}
+          radioColor={currency === state.currency ? "var(--pg-green-edge)" : "var(--noa-radio)"}
+          dotColor="var(--pg-green-edge)"
         />,
       );
       return `<div class="pickable" onclick="${onPick}('currency','${currency}')">${row}</div>`;
@@ -930,7 +1016,7 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
     ? [
         { label: "Send exactly", value: `${payment.deposit.amount} ${payment.deposit.asset}`, copyable: true },
         { label: "To address", value: payment.deposit.accountNumber ?? "", copyable: true },
-        { label: "Memo (required)", value: payment.deposit.reference ?? "", copyable: true, valueColor: "var(--accent)" },
+        { label: "Memo (required)", value: payment.deposit.reference ?? "", copyable: true, valueColor: "var(--pg-green-ink)" },
         { label: "Network", value: payment.deposit.network ?? "" },
       ]
     : // A native QR is a payload the payer can also paste into their banking
@@ -992,8 +1078,8 @@ function wizardShell(state: ViewState, body: string): string {
       <span class="counter">${t(state.lang, "step")} ${index + 1} ${t(state.lang, "of")} ${steps.length}</span>
     </div>
     <div class="dots">${dots}</div>
-    <h1>${t(state.lang, "flowCharge")}</h1>
-    <p class="sub">${t(state.lang, "subtitleCharge")}</p>
+    <h1>${t(state.lang, state.flow === "pay" ? "flowPay" : "flowCharge")}</h1>
+    <p class="sub">${t(state.lang, state.flow === "pay" ? "subtitlePay" : "subtitleCharge")}</p>
     <div class="step-label">${t(state.lang, STEP_LABEL_KEY[state.step])}</div>
     ${body}
   </div>`;
@@ -1004,7 +1090,7 @@ async function renderAmountStep(state: ViewState): Promise<string> {
   // Prefilled with the same figure the checkout charges, so both flows agree.
   const value = state.amount ?? cartTotal(state.currency);
   const error = state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : "";
-  const usdc = isUsdc(state.provider);
+  const usdc = isUsdc(state.provider ?? "");
 
   return `<label class="field-label">${t(lang, "amountLabel")} (${state.currency})</label>
     <input id="amount" type="number" min="0" step="0.01" value="${value}" class="input" />
@@ -1015,6 +1101,79 @@ async function renderAmountStep(state: ViewState): Promise<string> {
     <button id="payBtn" onclick="charge()" class="btn btn-primary btn-block" style="margin-top:22.4px">${t(lang, "chargeNow")}</button>`;
 }
 
+/**
+ * The payer's screen: what a customer fills in, in the same stepped shell
+ * the merchant flow uses.
+ *
+ * The card never leaves this process — it isn't sent to Mercado Pago, to the
+ * bank, or anywhere else. On a rail with no credentials, submitting marks
+ * the charge paid in that rail's local simulator, which lands the payment in
+ * exactly the state a real one would; on a rail backed by a real account
+ * there is nothing to fake, so it hands over the real checkout instead.
+ */
+function renderCardStep(state: ViewState): string {
+  const lang = state.lang;
+  const provider = noa.provider(state.provider!);
+  const total = cartTotal(state.currency);
+  const error = state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : "";
+
+  // A rail this demo can't settle locally can't be "paid" from here.
+  if (!isMockBacked(provider.name)) {
+    return `<p class="sub" style="text-align:left">${t(lang, "payReal")}</p>
+      ${error}
+      <button id="payBtn" onclick="payNow()" class="btn btn-primary btn-block">${t(lang, "payNowCard").replace("{amount}", formatFiat(total, state.currency))}</button>`;
+  }
+
+  // USDC has no card: the payer sends a transfer, so the charge is created
+  // and the transfer screen takes over from here.
+  if (isUsdc(provider.name)) {
+    return `<p class="sub" style="text-align:left">${t(lang, "methodTransferHint")}</p>
+      ${error}
+      <button id="payBtn" onclick="payNow()" class="btn btn-primary btn-block">${t(lang, "payNowCard").replace("{amount}", formatFiat(total, state.currency))}</button>`;
+  }
+
+  const summary = renderToStaticMarkup(
+    <SummaryRow label={t(lang, "amountToPay")} value={formatFiat(total, state.currency)} size={18} weight={600} />,
+  );
+
+  return `${summary}
+    <div class="rule"></div>
+    <label class="field-label">${t(lang, "cardName")}</label>
+    <input id="cardName" class="input" value="${escapeHtml(state.card.name)}" placeholder="${t(lang, "cardNamePh")}" autocomplete="off" />
+    <label class="field-label" style="margin-top:12px">${t(lang, "cardNumber")}</label>
+    <input id="cardNumber" class="input" value="${escapeHtml(state.card.number)}" placeholder="4509 9535 6623 3704" inputmode="numeric" autocomplete="off" />
+    <div class="row2" style="margin-top:12px">
+      <div>
+        <label class="field-label">${t(lang, "cardExpiry")}</label>
+        <input id="cardExpiry" class="input" value="${escapeHtml(state.card.expiry)}" placeholder="11/30" autocomplete="off" />
+      </div>
+      <div>
+        <label class="field-label">${t(lang, "cardCvv")}</label>
+        <input id="cardCvv" class="input" value="${escapeHtml(state.card.cvv)}" placeholder="123" autocomplete="off" />
+      </div>
+    </div>
+    ${error}
+    <button id="payBtn" onclick="payNow()" class="btn btn-primary btn-block" style="margin-top:20px">${t(lang, "payNowCard").replace("{amount}", formatFiat(total, state.currency))}</button>
+    <p class="note" style="margin-top:16px"><span style="font-size:11.5px;color:var(--pg-faint);line-height:1.65">${t(lang, "payingHint")}</span></p>`;
+}
+
+async function renderPayFlow(state: ViewState): Promise<string> {
+  const order = state.reference ? orders.get(state.reference) : undefined;
+  if (order) {
+    return `<div class="card card--payment">${renderPayment(order, await readStatus(order).catch(() => null), state.lang)}</div>`;
+  }
+  switch (state.step) {
+    case "currency":
+      return wizardShell(state, currencyRows(state, "pick"));
+    case "method":
+      return wizardShell(state, methodRows(state, "pick"));
+    case "card":
+      return wizardShell(state, renderCardStep(state));
+    default:
+      return wizardShell(state, providerCards(state, "pick"));
+  }
+}
+
 async function renderChargeFlow(state: ViewState): Promise<string> {
   const order = state.reference ? orders.get(state.reference) : undefined;
   if (order) {
@@ -1022,14 +1181,14 @@ async function renderChargeFlow(state: ViewState): Promise<string> {
   }
 
   switch (state.step) {
-    case "provider":
-      return wizardShell(state, providerCards(state, "pick"));
     case "currency":
       return wizardShell(state, currencyRows(state, "pick"));
     case "method":
       return wizardShell(state, methodRows(state, "pick"));
     case "amount":
       return wizardShell(state, await renderAmountStep(state));
+    default:
+      return wizardShell(state, providerCards(state, "pick"));
   }
 }
 
@@ -1063,7 +1222,7 @@ async function renderOrderColumn(currency: string, lang: Lang): Promise<string> 
 function renderCheckoutColumn(state: ViewState): string {
   const lang = state.lang;
   const error = state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : "";
-  const currencies = currenciesFor(noa.provider(state.provider));
+  const currencies = currenciesFor(state.provider ? noa.provider(state.provider) : null);
   const currencyPicker = currencies.length > 1
     ? `<h2 style="${SECTION_TITLE};margin-top:24px">${t(lang, "stepCurrency")}</h2>${currencyRows(state, "set")}`
     : "";
@@ -1095,7 +1254,9 @@ async function renderCheckoutFlow(state: ViewState): Promise<string> {
 
 /** The whole view for a given state. */
 async function renderView(state: ViewState): Promise<string> {
-  return state.flow === "checkout" ? renderCheckoutFlow(state) : renderChargeFlow(state);
+  if (state.flow === "checkout") return renderCheckoutFlow(state);
+  if (state.flow === "pay") return renderPayFlow(state);
+  return renderChargeFlow(state);
 }
 
 /** Every action answers with the state it settled on, so the client just mirrors it. */
@@ -1140,6 +1301,10 @@ const actions: Record<string, (payload: Record<string, unknown>) => Promise<unkn
   charge: async (payload) => {
     const state = parseState(payload);
     const lang = state.lang;
+    // Nothing is pre-selected, so "no rail chosen" is a real state a request
+    // can arrive in — the wizard just can't reach it, since its first step is
+    // the picker.
+    if (!state.provider) return reply({ ...state, error: t(lang, "providerRequired") });
     const provider = noa.provider(state.provider);
     const email = state.email.trim();
 
@@ -1166,6 +1331,53 @@ const actions: Record<string, (payload: Record<string, unknown>) => Promise<unkn
       return reply({ ...state, reference: payment.reference, error: undefined });
     } catch (error) {
       console.error("createPayment failed:", error);
+      return reply({ ...state, error: String((error as Error).message ?? error) });
+    }
+  },
+
+  /**
+   * The payer submitting the form.
+   *
+   * Creates the charge the merchant would have created, then — only on a
+   * rail with no credentials — settles it in that rail's local simulator.
+   * The card is validated for shape and then dropped: it is never sent
+   * anywhere, and this demo has no way to charge one for real.
+   */
+  payNow: async (payload) => {
+    const state = parseState(payload);
+    const lang = state.lang;
+    if (!state.provider) return reply({ ...state, error: t(lang, "providerRequired") });
+    const provider = noa.provider(state.provider);
+    const mock = isMockBacked(provider.name);
+    const card = state.card;
+
+    if (mock && !isUsdc(provider.name)) {
+      const filled = card.name.trim() && card.number.trim() && card.expiry.trim() && card.cvv.trim();
+      if (!filled) return reply({ ...state, error: t(lang, "cardRequired") });
+    }
+
+    try {
+      const payment = await noa.createPayment({
+        provider: provider.name,
+        amount: cartTotal(state.currency),
+        currency: state.currency,
+        method: state.method,
+        description: `${t(lang, "brand")} — ${t(lang, "flowPay")}`,
+        payer: card.name.trim() ? { name: card.name.trim() } : undefined,
+      });
+      orders.set(payment.reference, { payment, provider: provider.name, email: "" });
+
+      // Only a simulator can be told a payment happened. A real account has
+      // to be paid for real, and the payment view hands over its checkout.
+      if (mock) {
+        if (isUsdc(provider.name)) usdcMock.pay(payment.reference, payment.deposit?.amount ?? "0");
+        else if (isMacro(provider.name)) macroMock.pay(payment.id);
+        else mp.pay(payment.id);
+      }
+      console.log(`payer checkout [${provider.name}] ${payment.reference}${mock ? " → settled in the local simulator" : " → awaiting a real payment"}`);
+      return reply({ ...state, reference: payment.reference, error: undefined });
+    } catch (error) {
+      console.error("payNow failed:", error);
       return reply({ ...state, error: String((error as Error).message ?? error) });
     }
   },
@@ -1324,16 +1536,17 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
 // noa-pay/react components, server-rendered per request above)
 // ---------------------------------------------------------------------------
 
-const FIRST_PROVIDER = providers[0]!;
+/** Nothing pre-selected: the first screen is the picker, with no rail chosen. */
 const INITIAL_STATE: ViewState = {
   flow: "charge",
   lang: DEFAULT_LANG,
   step: "provider",
-  provider: FIRST_PROVIDER.name,
-  currency: currenciesFor(FIRST_PROVIDER)[0]!,
-  method: methodsFor(FIRST_PROVIDER, currenciesFor(FIRST_PROVIDER)[0]!)[0]!,
+  provider: null,
+  currency: currenciesFor(null)[0]!,
+  method: methodsFor(null, currenciesFor(null)[0]!)[0]!,
   amount: null,
   email: "",
+  card: { name: "", number: "", expiry: "", cvv: "" },
   reference: null,
 };
 const INITIAL_VIEW = await renderView(INITIAL_STATE);
@@ -1344,6 +1557,7 @@ const ICON_MOON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const ICON_CHEVRON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
 const ICON_FLOWS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>`;
 const ICON_CHARGE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5.5" width="19" height="13" rx="3"/><path d="M2.5 10h19M6 14.5h3"/></svg>`;
+const ICON_CARD = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M2.5 9.5h19M6 15h4"/></svg>`;
 const ICON_STORE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19V9.5"/><path d="M3 6.5 4.6 3.5h14.8L21 6.5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0Z"/></svg>`;
 
 const LANG_JSON = JSON.stringify(
@@ -1353,8 +1567,13 @@ const LANG_JSON = JSON.stringify(
     flag: LANG_FLAG[lang],
     creating: t(lang, "creating"),
     flowCharge: t(lang, "flowCharge"),
+    flowChargeHint: t(lang, "flowChargeHint"),
+    flowPay: t(lang, "flowPay"),
+    flowPayHint: t(lang, "flowPayHint"),
     flowCheckout: t(lang, "flowCheckout"),
+    flowCheckoutHint: t(lang, "flowCheckoutHint"),
     chooseFlow: t(lang, "chooseFlow"),
+    paying: t(lang, "paying"),
   })),
 );
 
@@ -1365,275 +1584,296 @@ const PAGE = /* html */ `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>NOA Pay — demo</title>
 <style>
-  /* Inter, the system's own face. Loaded from Google Fonts exactly as
-     nocturne.css does; offline it falls through to system-ui and everything
-     else still holds, since nothing here depends on Inter's metrics. */
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+  /* =====================================================================
+     Tokens lifted verbatim from "NOAPAY Landing v3.dc.html" — its own
+     --pg-* theme objects, which OVERRIDE the nocturne.css defaults the
+     design system ships: the landing sets its own palette and swaps Inter
+     for Poppins. Both themes below are the landing's, not derived.
+     ===================================================================== */
+  @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap');
 
   *, *::before, *::after { box-sizing: border-box; }
 
-  /* ---------------------------------------------------------------------
-     Design tokens, taken verbatim from the NOA Pay design system: the two
-     tonal ramps (neutral + accent) generated in OKLCH on one shared
-     lightness scale, so the same step of either role matches the other in
-     visual value. Only the ROLE assignments below differ per theme — the
-     ramps themselves are theme-independent, which is what keeps a card and
-     a button in step when the theme flips.
-     --------------------------------------------------------------------- */
   :root {
-    --neutral-100: #f3f5fe; --neutral-200: #e4e7f5; --neutral-300: #cfd3e5;
-    --neutral-400: #b2b6ca; --neutral-500: #9397ab; --neutral-600: #75798c;
-    --neutral-700: #595d6c; --neutral-800: #3f424d; --neutral-900: #292b31;
+    /* light */
+    --pg-bg: #f6f6f7;
+    --pg-surface: #ffffff;
+    --pg-border: #e3e3e6;
+    --pg-text: #18181b;
+    --pg-muted: #5c5c63;
+    --pg-faint: #8a8a92;
+    --pg-accent: #18181b;
+    --pg-accent-text: #18181b;
+    --pg-accent-soft: #f0f0f1;
+    --pg-code: #f4f4f5;
+    --pg-band: #18181b;
+    --pg-selection-bg: #d4d4d8;
+    --pg-selection-fg: #18181b;
 
-    --accent-100: #f5f4ff; --accent-200: #e7e5fe; --accent-300: #d2cefd;
-    --accent-400: #b5abfc; --accent-500: #968ae0; --accent-600: #796cbf;
-    --accent-700: #5d5294; --accent-800: #423a6a; --accent-900: #2b2741;
+    /* The landing's one chromatic note: a mint green for hovers, icons and
+       "done" states, in three steps. Theme-independent. */
+    --pg-green: #7fd6a2;
+    --pg-green-edge: #5fae83;
+    --pg-green-ink: #3f8d63;
+    --pg-green-wash: rgba(127, 214, 162, 0.12);
+    --pg-green-wash-soft: rgba(127, 214, 162, 0.07);
 
-    --radius-sm: 4px; --radius-md: 8px; --radius-lg: 14px;
-    --font-body: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --pg-radius: 8px;        /* buttons, pills, code */
+    --pg-radius-card: 14px;  /* cards and panels */
+    --pg-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 10px 24px -18px rgba(0,0,0,0.45);
+    --pg-shadow-hover: 0 1px 2px rgba(0,0,0,0.07), 0 22px 42px -24px rgba(0,0,0,0.55);
+    --pg-font: "Poppins", system-ui, sans-serif;
 
-    /* The kit reads these (see noa-pay/react's doc comment): one font and
-       one radius scale for the demo chrome AND the components inside it, so
-       a card rendered by the SDK and a button rendered here are the same
-       shape. Mapped onto the design system's own 4/8/14 steps. */
-    --noa-font: var(--font-body);
-    --noa-radius-sm: var(--radius-sm);
-    --noa-radius-md: var(--radius-md);
-    --noa-radius-lg: var(--radius-lg);
-    --noa-radius-xl: var(--radius-lg);
-
-    /* Light roles. The design system is dark-first, so this is the ramp read
-       from the other end: paper grounds, ink text, the accent stepped down
-       to accent-600 where it has to carry contrast against white. */
-    --bg: var(--neutral-200);
-    --panel: #ffffff;
-    --panel-soft: var(--neutral-100);
-    --fg: var(--neutral-900);
-    --muted: var(--neutral-600);
-    --border: var(--neutral-300);
-    --divider: color-mix(in srgb, var(--neutral-900) 16%, transparent);
-    --accent: var(--accent-600);
-    --accent-soft: var(--accent-200);
-    --accent-fg: #ffffff;
-    --shadow-sm: 0 0 0 1px var(--neutral-300);
-    --shadow: 0 0 0 1px var(--neutral-300), 0 16px 40px rgba(41,43,49,.10);
-
-    /* noa-pay/react screens read these. */
-    --noa-fg: var(--fg); --noa-muted: var(--muted); --noa-panel: var(--panel);
-    --noa-bg-soft: var(--panel-soft); --noa-border: var(--border);
-    --noa-surface-alt: var(--neutral-200); --noa-radio: var(--neutral-400);
-    --noa-button-bg: var(--accent); --noa-button-fg: var(--accent-fg);
+    /* The React kit reads these — one font and one radius scale for the
+       chrome AND the SDK components inside it. */
+    --noa-font: var(--pg-font);
+    --noa-radius-sm: var(--pg-radius);
+    --noa-radius-md: var(--pg-radius);
+    --noa-radius-lg: var(--pg-radius-card);
+    --noa-radius-xl: var(--pg-radius-card);
+    --noa-fg: var(--pg-text);
+    --noa-muted: var(--pg-muted);
+    --noa-panel: var(--pg-surface);
+    --noa-bg-soft: var(--pg-code);
+    --noa-border: var(--pg-border);
+    --noa-surface-alt: var(--pg-accent-soft);
+    --noa-radio: var(--pg-border);
+    --noa-button-bg: var(--pg-accent);
+    --noa-button-fg: var(--pg-surface);
   }
 
-  /* Dark roles — the design system's own ground, surface, text and accent,
-     plus its elevation recipe: a hairline edge and ambient darkness rather
-     than a tinted drop shadow. */
   html[data-theme="dark"] {
-    --bg: #161826;
-    --panel: #232532;
-    --panel-soft: #1c1e2b;
-    --fg: #e9e9ed;
-    --muted: var(--neutral-500);
-    --border: var(--neutral-800);
-    --divider: color-mix(in srgb, #e9e9ed 16%, transparent);
-    --accent: #9184d9;
-    --accent-soft: var(--accent-900);
-    --accent-fg: #161826;
-    --shadow-sm: 0 0 0 1px var(--neutral-800);
-    --shadow: 0 0 0 1px var(--neutral-700), 0 16px 40px rgba(0,0,0,.65);
-
-    --noa-fg: var(--fg); --noa-muted: var(--muted); --noa-panel: var(--panel);
-    --noa-bg-soft: var(--panel-soft); --noa-border: var(--border);
-    --noa-surface-alt: #2c2f3d; --noa-radio: var(--neutral-700);
-    --noa-button-bg: var(--accent); --noa-button-fg: var(--accent-fg);
+    --pg-bg: #131315;
+    --pg-surface: #1c1c1f;
+    --pg-border: #33333a;
+    --pg-text: #ededee;
+    --pg-muted: #9d9da5;
+    --pg-faint: #75757d;
+    --pg-accent: #d4d4d8;
+    --pg-accent-text: #f4f4f5;
+    --pg-accent-soft: rgba(244, 244, 245, 0.08);
+    --pg-code: #171719;
+    --pg-band: #232326;
+    --noa-button-fg: #18181b;
   }
+
   body {
-    margin: 0; background: var(--bg); color: var(--fg);
-    font-family: var(--font-body); font-size: 15px; line-height: 1.55; font-weight: 400;
-    min-height: 100vh; padding: 22.4px 16.8px 96px;
+    margin: 0; background: var(--pg-bg); color: var(--pg-text);
+    font-family: var(--pg-font); font-size: 14px; line-height: 1.6;
+    min-height: 100vh; padding: clamp(18px, 3vw, 28px) clamp(20px, 4vw, 40px) 96px;
+    transition: background 260ms ease, color 260ms ease;
     -webkit-font-smoothing: antialiased;
   }
-  /* The system hides the focus ring on pointer input and paints a real one
-     for keyboard users, in the accent. */
+  h1, h2, h3, h4, button, input, select { font-family: var(--pg-font); }
   :focus { outline: none; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+  :focus-visible { outline: 2px solid #71717a; outline-offset: 2px; }
+  ::selection { background: var(--pg-selection-bg); color: var(--pg-selection-fg); }
   img { display: block; max-width: 100%; }
+
   header {
-    max-width: 980px; margin: 0 auto 22.4px; display: flex; align-items: center;
-    justify-content: space-between; gap: 16.8px; flex-wrap: wrap;
+    max-width: 1080px; margin: 0 auto 24px; display: flex; align-items: center;
+    justify-content: space-between; gap: 20px; flex-wrap: wrap;
   }
-  .brand { display: flex; align-items: center; gap: 8.4px; }
-  /* The mark is monochrome and painted with currentColor, so it takes the
-     page's text colour and needs no light/dark variant. */
-  .brand img { width: 28px; height: 28px; color: var(--fg); }
-  .brand b { font-size: 18px; font-weight: 500; letter-spacing: -0.015em; }
-  .tools { display: flex; align-items: center; gap: 8.4px; }
-  /* Both chrome controls are the system's 36px icon-button height, so the
-     language pill and the theme toggle line up rather than one sitting
-     taller than the other. Only the horizontal padding differs. */
+  /* The wordmark: the brand glyph IS the O of NOAPAY, set between the N and
+     the APAY at cap height. One SVG serves both themes because it paints
+     with currentColor. */
+  .brand {
+    display: flex; align-items: center; gap: 0.42em; font-weight: 600;
+    letter-spacing: 0.08em; font-size: 18px; line-height: 1; color: var(--pg-text);
+  }
+  .brand .word { display: inline-flex; align-items: center; }
+  /* Sized in em units, at Poppins' cap height — the mark stands in for the O of
+     NOA, so it has to match the capitals around it rather than a fixed pixel
+     size that drifts the moment the font size changes. */
+  .brand img { width: 0.72em; height: 0.72em; margin: 0 0.06em; }
+  /* Two files, not one tinted asset: the mark carries its own light and dark
+     artwork, so each theme shows the one drawn for it. */
+  .brand .on-dark { display: none; }
+  html[data-theme="dark"] .brand .on-dark { display: block; }
+  html[data-theme="dark"] .brand .on-light { display: none; }
+  .brand .sep { color: var(--pg-border); font-weight: 400; }
+  .brand .demo { color: var(--pg-faint); font-weight: 400; letter-spacing: 0.06em; }
+  .tools { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+  /* Both chrome controls: 34px tall, transparent, hairline border, taking
+     the accent on hover. The language one is wider by its padding only —
+     the heights are identical. */
   .iconbtn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 8.4px;
-    height: 36px; padding: 0 14px; background: var(--panel); color: var(--fg);
-    border: none; border-radius: 999px;
-    font-size: 13px; font-weight: 500; cursor: pointer; line-height: 1;
-    box-shadow: var(--shadow-sm); transition: box-shadow .15s ease;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-width: 34px; height: 34px; padding: 0 10px;
+    border-radius: 999px; background: transparent; border: 1px solid var(--pg-border);
+    color: var(--pg-muted); font-size: 12px; letter-spacing: 0.06em; cursor: pointer;
+    font-family: var(--pg-font);
+    transition: border-color 180ms ease, color 180ms ease;
   }
-  .iconbtn:hover { box-shadow: inset 0 0 0 1px var(--accent); }
-  .iconbtn img { width: 18px; height: 13px; border-radius: 2px; display: block; }
+  .iconbtn:hover { border-color: var(--pg-accent); color: var(--pg-accent); }
+  .iconbtn.square { width: 34px; padding: 0; }
   .iconbtn svg { width: 16px; height: 16px; display: block; }
-  .iconbtn.square { width: 36px; padding: 0; }
-  .iconbtn.square svg { width: 18px; height: 18px; }
-  .chev { width: 13px !important; height: 13px !important; color: var(--muted); }
+  .iconbtn img { width: 18px; height: 13px; border-radius: 2px; }
+  .iconbtn .chev { width: 12px; height: 12px; opacity: 0.7; }
 
   .menu { position: relative; }
   .menu ul {
-    position: absolute; right: 0; top: calc(100% + 8.4px); margin: 0; padding: 5.6px; list-style: none;
-    background: var(--panel); border-radius: var(--radius-lg);
-    box-shadow: var(--shadow); display: none; z-index: 30; min-width: 168px;
+    position: absolute; right: 0; top: calc(100% + 8px); margin: 0; padding: 6px; list-style: none;
+    background: var(--pg-surface); border: 1px solid var(--pg-border); border-radius: var(--pg-radius-card);
+    box-shadow: var(--pg-shadow); display: none; z-index: 30; min-width: 176px;
   }
   .menu.open ul { display: block; }
   .menu li {
-    display: flex; align-items: center; gap: 8.4px; padding: 8.4px 11.2px; border-radius: var(--radius-md);
-    font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+    display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: var(--pg-radius);
+    font-size: 13px; cursor: pointer; white-space: nowrap; color: var(--pg-muted);
+    transition: background 160ms ease, color 160ms ease;
   }
-  .menu li:hover { background: var(--noa-surface-alt); }
+  .menu li:hover { background: var(--pg-green-wash-soft); color: var(--pg-green-ink); }
   .menu li img { width: 18px; height: 13px; border-radius: 2px; }
-  .menu li svg { width: 17px; height: 17px; color: var(--muted); flex: none; }
-  .menu li.active { color: var(--accent); }
-  .menu li.active svg { color: var(--accent); }
+  .menu li.active { color: var(--pg-green-ink); }
 
   main {
-    max-width: 980px; margin: 0 auto; background: var(--panel);
-    border-radius: 22.4px; box-shadow: var(--shadow); overflow: hidden;
+    max-width: 1080px; margin: 0 auto; background: var(--pg-surface);
+    border: 1px solid var(--pg-border); border-radius: var(--pg-radius-card);
+    box-shadow: var(--pg-shadow); overflow: hidden;
   }
-  main.narrow { max-width: 520px; }
+  main.narrow { max-width: 560px; }
   #view { transition: opacity .18s ease, transform .18s ease; }
   #view.swap { opacity: 0; transform: translateY(6px); }
   #view.checkout { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
-  .col { padding: 22.4px; min-width: 0; }
-  .col--order { background: var(--panel-soft); box-shadow: inset -1px 0 0 var(--border); }
+  .col { padding: clamp(20px, 3vw, 26px); min-width: 0; }
+  .col--order { background: var(--pg-code); border-right: 1px solid var(--pg-border); }
   @media (max-width: 820px) {
     #view.checkout { grid-template-columns: 1fr; }
-    .col--order { box-shadow: inset 0 -1px 0 var(--border); }
+    .col--order { border-right: none; border-bottom: 1px solid var(--pg-border); }
   }
 
-  .card { padding: 22.4px; }
-  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 11.2px; }
-  .card h1 { font-size: 20px; font-weight: 500; line-height: 1.12; margin: 0 0 5.6px; text-align: center; letter-spacing: -0.015em; }
-  .card .sub { color: var(--muted); margin: 0 0 22.4px; font-size: 13px; text-align: center; }
-  .back { background: none; border: none; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; padding: 0; }
-  .back:hover { color: var(--fg); }
-  .counter { font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
-  .dots { display: flex; gap: 5.6px; justify-content: center; margin-bottom: 16.8px; }
-  .dot { width: 24px; height: 3px; border-radius: var(--radius-sm); background: var(--border); transition: background .2s ease; }
-  .dot.active { background: var(--accent); }
+  .card { padding: clamp(22px, 3.5vw, 30px); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .card h1 {
+    font-size: clamp(21px, 3vw, 26px); font-weight: 500; line-height: 1.15;
+    margin: 0 0 6px; text-align: center; letter-spacing: -0.02em; text-wrap: balance;
+  }
+  .card .sub { color: var(--pg-muted); margin: 0 0 24px; font-size: 13px; line-height: 1.7; text-align: center; }
+  .back {
+    background: none; border: none; color: var(--pg-muted); font-size: 13px; cursor: pointer;
+    padding: 0; font-family: var(--pg-font); transition: color 160ms ease;
+  }
+  .back:hover { color: var(--pg-green-ink); }
+  .counter { font-size: 11.5px; color: var(--pg-faint); letter-spacing: 0.14em; }
+  .dots { display: flex; gap: 6px; justify-content: center; margin-bottom: 20px; }
+  .dot { width: 26px; height: 2px; border-radius: 999px; background: var(--pg-border); transition: background 240ms ease; }
+  .dot.active { background: var(--pg-green-edge); }
   .step-label {
-    font-size: 10px; font-weight: 500; color: var(--accent); text-transform: uppercase;
-    letter-spacing: 0.1em; margin-bottom: 11.2px;
+    font-size: 12px; color: var(--pg-green-ink); letter-spacing: 0.14em;
+    text-transform: uppercase; margin-bottom: 12px;
   }
 
-  .stack { display: flex; flex-direction: column; gap: 8.4px; }
-  /* A Nocturne signature: freestanding rules fade to transparent at both
-     ends over 48px instead of stopping cleanly. Box outlines and in-control
-     separators stay solid — only this one fades. */
-  .rule {
-    height: 1px; border: 0; margin: 16.8px 0 11.2px;
-    background: linear-gradient(to right,
-      transparent, var(--divider) 48px,
-      var(--divider) calc(100% - 48px), transparent);
+  .stack { display: flex; flex-direction: column; gap: 10px; }
+  .rule { height: 1px; border: 0; background: var(--pg-border); margin: 18px 0 12px; }
+  /* Selectable cards lift and take the green edge on hover — the landing's
+     own card interaction. */
+  .pickable {
+    cursor: pointer; border-radius: var(--pg-radius-card);
+    transition: transform 220ms ease, box-shadow 220ms ease;
   }
-  .pickable { cursor: pointer; border-radius: var(--radius-lg); transition: transform .12s ease; }
-  .pickable:hover { transform: translateY(-1px); }
+  .pickable:hover { transform: translateY(-3px); box-shadow: var(--pg-shadow-hover); }
   .pickable:active { transform: none; }
-  .hint { margin: 5.6px 0 0 22.4px; font-size: 12px; color: var(--muted); }
-  .field-label { display: block; font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 5.6px; }
-  .crypto-note { font-size: 12px; color: var(--muted); text-align: right; margin-top: 8.4px; }
-  .error { color: #b5abfc; font-size: 13px; margin: 11.2px 0 0; }
-  html:not([data-theme="dark"]) .error { color: #b0343f; }
+  .field-label { display: block; font-size: 12px; color: var(--pg-muted); margin-bottom: 6px; }
+  .crypto-note { font-size: 11.5px; color: var(--pg-faint); text-align: right; margin-top: 10px; }
+  .error { color: #c2536a; font-size: 12.5px; line-height: 1.65; margin: 12px 0 0; }
   .warn {
-    margin: 11.2px 0 0; padding: 8.4px 11.2px; border-radius: calc(var(--radius-md) * 0.75);
-    font-size: 11px; letter-spacing: 0.02em; line-height: 1.5;
-    background: var(--accent-800); color: var(--accent-100);
+    margin: 12px 0 0; padding: 10px 12px; border-radius: var(--pg-radius);
+    font-size: 11.5px; line-height: 1.65;
+    background: var(--pg-green-wash); border: 1px solid var(--pg-green-edge); color: var(--pg-green-ink);
   }
-  html:not([data-theme="dark"]) .warn { background: var(--accent-200); color: var(--accent-800); }
-  /* --- buttons & inputs, per the design system -------------------------
-     The primary button is OUTLINED: accent text and an accent border on a
-     transparent ground, filling only on hover with a low-percentage mix of
-     the accent itself. The secondary/ghost pair follows the same shape with
-     the divider and the text color standing in for the accent. */
+
+  /* Buttons — the landing's outlined shape: transparent, accent border, a
+     mint wash and a 1px lift on hover. */
   .btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 5.6px;
-    cursor: pointer; text-decoration: none; font-family: var(--font-body);
-    font-weight: 500; font-size: 14px; line-height: 1.2; color: var(--fg);
-    background: transparent; border: 1px solid transparent;
-    padding: 11.2px 14px; border-radius: var(--radius-md);
-    transition: background .14s ease, border-color .14s ease;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 13px 22px; border-radius: var(--pg-radius);
+    border: 1px solid var(--pg-accent); background: transparent; color: var(--pg-accent-text);
+    font-family: var(--pg-font); font-size: 14px; line-height: 1.2; cursor: pointer;
+    transition: background 180ms ease, border-color 180ms ease, transform 180ms ease;
   }
-  .btn:disabled { opacity: .45; cursor: not-allowed; }
-  .btn-primary { color: var(--accent); border-color: var(--accent); }
-  .btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-  .btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
-  .btn-block { width: 100%; margin-top: 5.6px; }
+  .btn:hover:not(:disabled) {
+    background: var(--pg-green-wash); border-color: var(--pg-green-edge); transform: translateY(-1px);
+  }
+  .btn:disabled { opacity: 0.6; cursor: default; transform: none; }
+  .btn-block { width: 100%; margin-top: 6px; }
+  .ghost {
+    display: block; width: 100%; margin-top: 12px; padding: 11px 16px;
+    border-radius: var(--pg-radius); border: 1px solid var(--pg-border);
+    background: transparent; color: var(--pg-muted);
+    font-family: var(--pg-font); font-size: 13px; cursor: pointer;
+    transition: border-color 180ms ease, color 180ms ease;
+  }
+  .ghost:hover { border-color: var(--pg-green-edge); color: var(--pg-green-ink); }
 
   .input {
-    width: 100%; box-sizing: border-box; min-height: 36px; padding: 11.2px 14px;
-    font: inherit; font-size: 14px; font-family: var(--font-body);
-    color: var(--fg); caret-color: var(--accent);
-    background: var(--panel); border: 1px solid var(--divider);
-    border-radius: var(--radius-md); outline: none;
+    width: 100%; min-height: 40px; padding: 11px 13px; font: inherit; font-size: 14px;
+    font-family: var(--pg-font); color: var(--pg-text); caret-color: var(--pg-green-ink);
+    background: var(--pg-surface); border: 1px solid var(--pg-border);
+    border-radius: var(--pg-radius); outline: none;
+    transition: border-color 180ms ease;
   }
-  .input:hover { border-color: color-mix(in srgb, var(--fg) 45%, transparent); }
-  .input:focus { border-color: var(--accent); }
+  .input:hover { border-color: var(--pg-faint); }
+  .input:focus { border-color: var(--pg-green-edge); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
-  .ghost {
-    display: block; width: 100%; margin-top: 11.2px; background: transparent; color: var(--muted);
-    border: 1px solid var(--divider); border-radius: var(--radius-md); padding: 11.2px;
-    font-size: 14px; font-weight: 500; cursor: pointer; font-family: var(--font-body);
-    transition: background .14s ease;
+  .note {
+    margin-top: 18px; padding: 14px; border: 1px solid var(--pg-border);
+    border-radius: var(--pg-radius-card); background: var(--pg-code);
   }
-  .ghost:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 7%, transparent); }
-  .ghost:active { background: color-mix(in srgb, var(--fg) 14%, transparent); }
-  .note { margin-top: 16.8px; padding: 11.2px; border: 1px solid var(--divider); border-radius: var(--radius-md); }
-  .elev-sm { box-shadow: var(--shadow-sm); }
-  .elev-lg { box-shadow: var(--shadow); }
-  .note p { margin: 8.4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .note p { margin: 8px 0 0; font-size: 11.5px; color: var(--pg-faint); line-height: 1.65; }
   .note .ghost { margin-top: 0; }
-  button[disabled] { opacity: .45; cursor: not-allowed; }
+  code.mono {
+    display: block; margin-top: 12px; padding: 9px 11px; border-radius: var(--pg-radius);
+    background: var(--pg-code); border: 1px solid var(--pg-border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+    color: var(--pg-green-ink); overflow-x: auto;
+  }
 
   /* Flow picker — the round button in the bottom-right corner. */
-  .fab { position: fixed; right: 22.4px; bottom: 22.4px; z-index: 40; }
+  .fab { position: fixed; right: 24px; bottom: 24px; z-index: 40; }
   .fab > button {
-    width: 54px; height: 54px; border-radius: 50%; border: none;
-    background: var(--accent); color: var(--accent-fg); cursor: pointer;
-    box-shadow: var(--shadow); display: flex; align-items: center; justify-content: center;
-    transition: transform .15s ease;
+    width: 52px; height: 52px; border-radius: 999px;
+    border: 1px solid var(--pg-accent); background: var(--pg-surface); color: var(--pg-accent-text);
+    cursor: pointer; box-shadow: var(--pg-shadow);
+    display: grid; place-items: center;
+    transition: border-color 180ms ease, transform 180ms ease, background 180ms ease;
   }
-  .fab > button:hover { transform: translateY(-2px); }
-  .fab > button svg { width: 22px; height: 22px; }
+  .fab > button:hover {
+    transform: translateY(-2px); border-color: var(--pg-green-edge); background: var(--pg-green-wash);
+  }
+  .fab > button svg { width: 21px; height: 21px; }
   .fab ul {
-    position: absolute; right: 0; bottom: calc(100% + 11.2px); margin: 0; padding: 5.6px; list-style: none;
-    background: var(--panel); border-radius: var(--radius-lg);
-    box-shadow: var(--shadow); display: none; min-width: 226px;
+    position: absolute; right: 0; bottom: calc(100% + 12px); margin: 0; padding: 6px; list-style: none;
+    background: var(--pg-surface); border: 1px solid var(--pg-border);
+    border-radius: var(--pg-radius-card); box-shadow: var(--pg-shadow); display: none; min-width: 252px;
   }
   .fab.open ul { display: block; }
   .fab .fab-title {
-    font-size: 11px; font-weight: 500; color: var(--muted); text-transform: uppercase;
-    letter-spacing: 0.1em; padding: 8.4px 11.2px 5.6px;
+    font-size: 11px; color: var(--pg-faint); text-transform: uppercase;
+    letter-spacing: 0.14em; padding: 9px 11px 6px;
   }
   .fab li {
-    display: flex; align-items: center; gap: 8.4px; padding: 11.2px; border-radius: var(--radius-md);
-    font-size: 13px; font-weight: 500; cursor: pointer; color: var(--fg);
+    display: flex; align-items: flex-start; gap: 10px; padding: 11px; border-radius: var(--pg-radius);
+    font-size: 13px; cursor: pointer; color: var(--pg-text);
+    transition: background 160ms ease, color 160ms ease;
   }
-  .fab li:hover { background: var(--noa-surface-alt); }
-  .fab li svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
-  .fab li.active { color: var(--accent); }
-  .fab li.active svg { color: var(--accent); }
+  .fab li:hover { background: var(--pg-green-wash-soft); color: var(--pg-green-ink); }
+  .fab li svg { width: 18px; height: 18px; color: var(--pg-faint); flex: none; margin-top: 1px; }
+  .fab li.active { color: var(--pg-green-ink); }
+  .fab li.active svg { color: var(--pg-green-ink); }
+  .fab li small { display: block; font-size: 11px; color: var(--pg-faint); line-height: 1.5; }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand"><img src="/assets/logo/noapay.svg" alt="" /><b>NOA Pay</b></div>
+  <div class="brand">
+    <span class="word">N<img class="on-light" src="/assets/logo/noapay-black.png" alt="O" /><img class="on-dark" src="/assets/logo/noapay-white.png" alt="O" />A</span>
+    <span>Pay</span>
+    <span class="sep">|</span>
+    <span class="demo">Demo</span>
+  </div>
   <div class="tools">
     <div class="menu" id="langMenu">
       <button class="iconbtn" onclick="toggleMenu(event,'langMenu')">
@@ -1651,8 +1891,9 @@ const PAGE = /* html */ `<!doctype html>
 <div class="fab" id="fab">
   <ul>
     <li class="fab-title" id="fabTitle" style="cursor:default">${t(DEFAULT_LANG, "chooseFlow")}</li>
-    <li id="fabCharge" onclick="setFlow('charge')">${ICON_CHARGE}<span>${t(DEFAULT_LANG, "flowCharge")}</span></li>
-    <li id="fabCheckout" onclick="setFlow('checkout')">${ICON_STORE}<span>${t(DEFAULT_LANG, "flowCheckout")}</span></li>
+    <li id="fabCharge" onclick="setFlow('charge')">${ICON_CHARGE}<span>${t(DEFAULT_LANG, "flowCharge")}<small>${t(DEFAULT_LANG, "flowChargeHint")}</small></span></li>
+    <li id="fabPay" onclick="setFlow('pay')">${ICON_CARD}<span>${t(DEFAULT_LANG, "flowPay")}<small>${t(DEFAULT_LANG, "flowPayHint")}</small></span></li>
+    <li id="fabCheckout" onclick="setFlow('checkout')">${ICON_STORE}<span>${t(DEFAULT_LANG, "flowCheckout")}<small>${t(DEFAULT_LANG, "flowCheckoutHint")}</small></span></li>
   </ul>
   <button onclick="toggleMenu(event,'fab')" aria-label="Switch flow">${ICON_FLOWS}</button>
 </div>
@@ -1706,12 +1947,31 @@ const PAGE = /* html */ `<!doctype html>
       if (state.amount != null) amount.value = state.amount;
       amount.addEventListener('input', function () { state.amount = amount.value === '' ? null : Number(amount.value); });
     }
+    ['name', 'number', 'expiry', 'cvv'].forEach(function (f) {
+      var el = document.getElementById('card' + f.charAt(0).toUpperCase() + f.slice(1));
+      if (!el) return;
+      el.value = state.card[f] || '';
+      el.addEventListener('input', function () { state.card[f] = el.value; });
+    });
   }
 
   function refresh() { post('view').then(paint); }
   function pick(field, value) { post('pick', { field: field, value: value }).then(paint); }
   function set(field, value) { post('set', { field: field, value: value }).then(paint); }
   function back() { post('back').then(paint); }
+
+  function payNow() {
+    ['name', 'number', 'expiry', 'cvv'].forEach(function (f) {
+      var el = document.getElementById('card' + f.charAt(0).toUpperCase() + f.slice(1));
+      if (el) state.card[f] = el.value;
+    });
+    var btn = document.getElementById('payBtn');
+    if (btn) { btn.disabled = true; btn.textContent = lang().paying; }
+    post('payNow').then(function (r) {
+      if (r.state && r.state.reference) startPolling();
+      paint(r);
+    }).catch(function () { if (btn) btn.disabled = false; });
+  }
 
   function charge() {
     var amount = document.getElementById('amount');
@@ -1757,8 +2017,10 @@ const PAGE = /* html */ `<!doctype html>
     refresh();
   }
   function markActiveFlow() {
-    document.getElementById('fabCharge').classList.toggle('active', state.flow === 'charge');
-    document.getElementById('fabCheckout').classList.toggle('active', state.flow === 'checkout');
+    ['charge', 'pay', 'checkout'].forEach(function (f) {
+      var el = document.getElementById('fab' + f.charAt(0).toUpperCase() + f.slice(1));
+      if (el) el.classList.toggle('active', state.flow === f);
+    });
   }
 
   // --- language ------------------------------------------------------------
@@ -1777,8 +2039,11 @@ const PAGE = /* html */ `<!doctype html>
     document.getElementById('langFlag').src = '/assets/flag/' + l.flag + '.svg';
     document.getElementById('langName').textContent = l.name;
     document.getElementById('fabTitle').textContent = l.chooseFlow;
-    document.querySelector('#fabCharge span').textContent = l.flowCharge;
-    document.querySelector('#fabCheckout span').textContent = l.flowCheckout;
+    [['fabCharge', 'flowCharge', 'flowChargeHint'], ['fabPay', 'flowPay', 'flowPayHint'], ['fabCheckout', 'flowCheckout', 'flowCheckoutHint']]
+      .forEach(function (row) {
+        document.querySelector('#' + row[0] + ' span').innerHTML =
+          l[row[1]] + '<small>' + l[row[2]] + '</small>';
+      });
     document.getElementById('langMenu').classList.remove('open');
     renderLangMenu();
     refresh();

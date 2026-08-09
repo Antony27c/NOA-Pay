@@ -2,14 +2,31 @@ export type PaymentOptionBadge = "paypal" | "google-pay" | "cash";
 
 export interface PaymentOptionRowProps {
   label: string;
+  /**
+   * One line under the label, INSIDE the row — what this option actually is
+   * ("Card, account money or cash"). Belongs in the box: a caption floating
+   * underneath reads as commentary on the list rather than as part of the
+   * option you're selecting.
+   */
+  description?: string;
   selected?: boolean;
   radioColor?: string;
+  /** Fill of the selected radio's inner dot. Defaults to `radioColor`, so one prop themes the whole control. */
+  dotColor?: string;
   badge?: PaymentOptionBadge;
   onSelect?: () => void;
 }
 
-/** A selectable checkout payment option row, with an optional brand badge. */
-export function PaymentOptionRow({ label, selected = false, radioColor = "var(--noa-radio, #D1D5DB)", badge, onSelect }: PaymentOptionRowProps) {
+/** A selectable checkout payment option row, with an optional description and brand badge. */
+export function PaymentOptionRow({
+  label,
+  description,
+  selected = false,
+  radioColor = "var(--noa-radio, #D1D5DB)",
+  dotColor,
+  badge,
+  onSelect,
+}: PaymentOptionRowProps) {
   return (
     <div
       onClick={onSelect}
@@ -18,7 +35,8 @@ export function PaymentOptionRow({ label, selected = false, radioColor = "var(--
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "20px 24px",
+        // Tighter vertically when there's a second line to make room for.
+        padding: description ? "16px 20px" : "20px 24px",
         border: "1px solid var(--noa-border, #E5E7EB)",
         borderRadius: "var(--noa-radius-md, 12px)",
         background: "var(--noa-panel, #fff)",
@@ -27,7 +45,7 @@ export function PaymentOptionRow({ label, selected = false, radioColor = "var(--
         cursor: onSelect ? "pointer" : undefined,
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+      <div style={{ display: "flex", alignItems: description ? "flex-start" : "center", gap: 14, minWidth: 0 }}>
         <div
           style={{
             width: 20,
@@ -38,11 +56,19 @@ export function PaymentOptionRow({ label, selected = false, radioColor = "var(--
             alignItems: "center",
             justifyContent: "center",
             flexShrink: 0,
+            // Keeps the control optically on the label's line, not centred
+            // against a two-line block.
+            marginTop: description ? 1 : undefined,
           }}
         >
-          {selected ? <div style={{ width: 10, height: 10, borderRadius: "50%", background: "#4F46E5" }} /> : null}
+          {selected ? <div style={{ width: 10, height: 10, borderRadius: "50%", background: dotColor ?? radioColor }} /> : null}
         </div>
-        <span style={{ fontSize: 15, color: "var(--noa-fg, #111827)", fontWeight: 600 }}>{label}</span>
+        <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+          <span style={{ fontSize: 15, color: "var(--noa-fg, #111827)", fontWeight: 600 }}>{label}</span>
+          {description ? (
+            <span style={{ fontSize: 12.5, lineHeight: 1.5, color: "var(--noa-muted, #9CA3AF)" }}>{description}</span>
+          ) : null}
+        </div>
       </div>
       {badge === "paypal" ? <span style={{ fontWeight: 700, fontSize: 15, color: "#003087", fontStyle: "italic" }}>PayPal</span> : null}
       {badge === "google-pay" ? <span style={{ fontWeight: 600, fontSize: 15, color: "#5F6368" }}>G Pay</span> : null}
