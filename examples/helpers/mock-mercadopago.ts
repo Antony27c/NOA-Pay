@@ -7,11 +7,12 @@
  * - POST /checkout/preferences   → payment link
  * - POST /v1/payments            → PIX QR payment
  * - GET  /v1/payments/{id}       → payment state
- * - POST /v1/money_transfers     → payout (offramp)
+ * - GET  /v1/payments/search     → payments by external_reference
+ * - POST /v1/money_transfers     → payout
  *
  * `pay(chargeId)` simulates the user paying and returns a **signed** webhook
  * request (same x-signature scheme as real Mercado Pago), ready to feed into
- * `ramp.handleWebhook("mercadopago", ...)`.
+ * `noa.handleWebhook(...)`.
  */
 
 import { createHmac } from "node:crypto";
@@ -73,6 +74,17 @@ export function createMockMercadoPago(options: { webhookSecret: string }) {
           },
         },
       });
+    }
+
+    // The only way to resolve a Checkout Pro preference to the payment
+    // someone actually made: the preference id is not a payment id, but the
+    // payment carries the preference's external_reference.
+    if (method === "GET" && url.pathname === "/v1/payments/search") {
+      const reference = url.searchParams.get("external_reference");
+      const results = [...payments.values()]
+        .filter((p) => p.external_reference === reference)
+        .reverse(); // most recent first, like `sort=date_created&criteria=desc`
+      return json({ results, paging: { total: results.length } });
     }
 
     const paymentMatch = url.pathname.match(/^\/v1\/payments\/(\d+)$/);

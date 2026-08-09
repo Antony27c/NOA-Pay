@@ -2,7 +2,8 @@
 
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { NoaRamp } from "@/core/NoaRamp";
+import { NoaPay } from "@/core/NoaPay";
+import { WebhookSignatureError } from "@/core/errors";
 import { createCustomProvider } from "@/providers/custom/CustomProvider";
 
 const noopCharges = {
@@ -258,12 +259,10 @@ describe("CustomProvider payouts", () => {
   });
 });
 
-describe("CustomProvider inside NoaRamp (end to end)", () => {
-  it("runs the full onramp: charge → webhook → verify → fetch → settle", async () => {
-    // Fake "provider API": one charge that flips to paid.
-    const payments = new Map<string, { status: string; amount: number; reference: string }>();
-
-    const provider = createCustomProvider({
+describe("CustomProvider inside NoaPay (end to end)", () => {
+  /** Fake "processor API": one charge that can be flipped to paid. */
+  function acmeProvider(payments: Map<string, { status: string; amount: number; reference: string }>) {
+    return createCustomProvider({
       name: "acme",
       currencies: ["ARS"],
       createCharge: async (request) => {
@@ -284,46 +283,76 @@ describe("CustomProvider inside NoaRamp (end to end)", () => {
           external_reference: payment.reference,
         };
       },
+      findChargeByReference: async (reference) => {
+        for (const [id, payment] of payments) {
+          if (payment.reference !== reference) continue;
+          return { id, status: payment.status, amount: payment.amount, currency: "ARS", external_reference: reference };
+        }
+        return null;
+      },
       webhook: { hmac: { secret: "s3cret", header: "x-acme-signature" } },
     });
+  }
 
-    const released: string[] = [];
-    const ramp = new NoaRamp({
-      providers: [provider],
-      oracle: { getRate: async () => 1000 },
-      settlement: async ({ order }) => {
-        released.push(order.id);
-        return { txId: "0xdeadbeef" };
-      },
-    });
+  it("runs the full collection: create → webhook → verify → re-fetch", async () => {
+    const payments = new Map<string, { status: string; amount: number; reference: string }>();
+    const noa = new NoaPay({ providers: [acmeProvider(payments)] });
 
-    const order = await ramp.onramp({
-      provider: "acme",
-      amount: 50000,
-      currency: "ARS",
-      wallet: "WALLET",
-    });
-    expect(order.charge?.link).toBe("https://pay.acme.test/pay_1");
+    const payment = await noa.createPayment({ amount: 50000, currency: "ARS", reference: "order-1" });
+    expect(payment.link).toBe("https://pay.acme.test/pay_1");
+    expect(payment.provider).toBe("acme");
+    expect(payment.status).toBe("pending");
 
-    // The user pays; the provider notifies us.
+    // The user pays; the processor notifies us.
     payments.get("pay_1")!.status = "paid";
     const body = JSON.stringify({ event: "payment.updated", data: { id: "pay_1" } });
     const signature = createHmac("sha256", "s3cret").update(body).digest("hex");
 
-    const result = await ramp.handleWebhook("acme", {
-      body,
-      headers: { "x-acme-signature": signature },
-    });
+    const result = await noa.handleWebhook({ body, headers: { "x-acme-signature": signature } });
 
-    expect(result).toMatchObject({ ok: true, outcome: "settled", orderId: order.id });
-    expect(released).toEqual([order.id]);
-    expect((await ramp.getOrder(order.id))?.status).toBe("completed");
-
-    // A tampered webhook is rejected before touching anything.
-    const tampered = await ramp.handleWebhook("acme", {
-      body: body.replace("pay_1", "pay_2"),
-      headers: { "x-acme-signature": signature },
+    expect(result.ignored).toBe(false);
+    expect(result.payment).toMatchObject({
+      provider: "acme",
+      id: "pay_1",
+      status: "approved",
+      amount: 50000,
+      reference: "order-1",
     });
-    expect(tampered).toMatchObject({ ok: false, outcome: "invalid_signature" });
+  });
+
+  it("rejects a tampered webhook before fetching anything", async () => {
+    const payments = new Map<string, { status: string; amount: number; reference: string }>();
+    const noa = new NoaPay({ providers: [acmeProvider(payments)] });
+    await noa.createPayment({ amount: 1000, currency: "ARS", reference: "order-2" });
+
+    const body = JSON.stringify({ event: "payment.updated", data: { id: "pay_1" } });
+    const signature = createHmac("sha256", "s3cret").update(body).digest("hex");
+
+    await expect(
+      noa.handleWebhook({ body: body.replace("pay_1", "pay_2"), headers: { "x-acme-signature": signature } }),
+    ).rejects.toThrow(WebhookSignatureError);
+  });
+
+  it("looks a payment up by the reference it was created with", async () => {
+    const payments = new Map<string, { status: string; amount: number; reference: string }>();
+    const noa = new NoaPay({ providers: [acmeProvider(payments)] });
+    await noa.createPayment({ amount: 7000, currency: "ARS", reference: "order-3" });
+
+    expect(await noa.findPayment("order-3")).toMatchObject({ id: "pay_1", status: "pending" });
+    payments.get("pay_1")!.status = "paid";
+    expect(await noa.findPayment("order-3")).toMatchObject({ status: "approved" });
+    expect(await noa.findPayment("never-charged")).toBeNull();
+  });
+
+  it("reports lookup-by-reference as unsupported when the rail can't do it", async () => {
+    const provider = createCustomProvider({
+      name: "basic",
+      createCharge: async () => ({ id: "c1", checkout_url: "https://pay.basic.test/c1" }),
+      getCharge: async (id) => ({ id, status: "pending", amount: 1, currency: "ARS" }),
+    });
+    const noa = new NoaPay({ providers: [provider] });
+
+    expect(provider.findChargeByReference).toBeUndefined();
+    await expect(noa.findPayment("whatever")).rejects.toThrow(/can't look payments up by reference/);
   });
 });

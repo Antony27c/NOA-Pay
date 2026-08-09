@@ -19,14 +19,5 @@ export type { PaymentSuccessProps } from "./PaymentSuccess";
 export { CheckoutPage } from "./CheckoutPage";
 export type { CheckoutPageProps, CheckoutOption } from "./CheckoutPage";
 
-export { ConfirmSend } from "./ConfirmSend";
-export type { ConfirmSendProps } from "./ConfirmSend";
-
-export { SelectWithdrawMethod } from "./SelectWithdrawMethod";
-export type { SelectWithdrawMethodProps, WithdrawMethodOption } from "./SelectWithdrawMethod";
-
-export { SendSuccessful } from "./SendSuccessful";
-export type { SendSuccessfulProps } from "./SendSuccessful";
-
 export { ReceivePayment } from "./ReceivePayment";
 export type { ReceivePaymentProps } from "./ReceivePayment";

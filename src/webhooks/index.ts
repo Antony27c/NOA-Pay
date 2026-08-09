@@ -1,96 +1,94 @@
 /**
- * noa-pay/webhooks — verifies Etherfuse webhook signatures.
+ * noa-pay/webhooks — the webhook toolkit, both directions.
  *
- * Backend only (uses node:crypto). Etherfuse signs each webhook with
- * HMAC-SHA256 over the JSON canonicalized per RFC 8785 (JCS) and sends it in
- * the `X-Signature: sha256={hex}` header. The secret arrives in base64 when
- * the webhook is created (only once).
+ * OUTGOING: {@link WebhookEmitter} signs your own `payment.*` events and
+ * POSTs them to your endpoints with retries; the receiving end verifies them
+ * with {@link verifyNoaSignature}.
+ *
+ * INCOMING: {@link verifyHmacSignature} is the generic HMAC-SHA256 check
+ * most processors use, for wiring a rail into `createCustomProvider`. The
+ * built-in providers already verify their own webhooks — you don't need this
+ * for Mercado Pago.
+ *
+ * Backend only: the incoming helpers use `node:crypto` for a constant-time
+ * comparison. The isomorphic pieces are re-exported from the package root.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { WebhookVerificationError } from "@/atoms/errors";
-import type { WebhookEvent } from "@/types/index";
 
 export { WebhookVerificationError };
-export type { WebhookEvent };
 
-/** Header Etherfuse sends the signature in. */
-export const SIGNATURE_HEADER = "x-signature";
+export {
+  WebhookEmitter,
+  verifyNoaSignature,
+  NOA_SIGNATURE_HEADER,
+} from "@/webhooks/WebhookEmitter";
+export type {
+  WebhookEmitterOptions,
+  WebhookEndpoint,
+  WebhookDeliveryResult,
+  NoaWebhookEvent,
+} from "@/webhooks/WebhookEmitter";
+
+export type { WebhookRequest, WebhookNotification } from "@/core/types";
+
+export interface VerifyHmacOptions {
+  /** Raw request body, exactly as received — parsing and re-serializing it breaks the signature. */
+  body: string;
+  /** Signature from the request header. A `sha256=` prefix is tolerated. */
+  signature: string | null | undefined;
+  /** The shared secret from your processor's dashboard. */
+  secret: string;
+  /** Digest encoding the processor uses. Default: `"hex"`. */
+  encoding?: "hex" | "base64";
+  /**
+   * What actually gets signed, when the processor signs more than the body
+   * (a timestamp prefix, a concatenation of fields...). Default: `body`.
+   */
+  payload?: string;
+}
 
 /**
- * JSON canonicalization per RFC 8785 (JCS): sorted keys, no whitespace.
- * The numbers JSON.parse produces serialize exactly as JCS requires.
+ * Constant-time HMAC-SHA256 verification of an incoming webhook.
+ *
+ * ```ts
+ * app.post("/hooks/acme", express.raw({ type: "application/json" }), (req, res) => {
+ *   const raw = req.body.toString("utf8");
+ *   if (!verifyHmacSignature({ body: raw, signature: req.get("x-acme-signature"), secret })) {
+ *     return res.sendStatus(401);
+ *   }
+ *   res.sendStatus(200);
+ * });
+ * ```
  */
-export function canonicalize(value: unknown): string {
-  if (value === null || typeof value === "number" || typeof value === "boolean") {
-    return JSON.stringify(value);
-  }
-  if (typeof value === "string") return JSON.stringify(value);
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalize(item === undefined ? null : item)).join(",")}]`;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([k, v]) => `${JSON.stringify(k)}:${canonicalize(v)}`);
-    return `{${entries.join(",")}}`;
-  }
-  throw new WebhookVerificationError(`Non-serializable value in payload: ${typeof value}`);
-}
-
-export interface VerifySignatureOptions {
-  /** Webhook body: raw string or an already-parsed object. */
-  body: string | object;
-  /** Value of the `X-Signature` header (format `sha256={hex}`). */
-  signature: string | null | undefined;
-  /** Webhook secret, in base64 (exactly as returned by the API on creation). */
-  secret: string;
-}
-
-/** Returns `true` if the signature is valid. Constant-time comparison. */
-export function verifySignature({ body, signature, secret }: VerifySignatureOptions): boolean {
+export function verifyHmacSignature({
+  body,
+  signature,
+  secret,
+  encoding = "hex",
+  payload,
+}: VerifyHmacOptions): boolean {
   if (!signature) return false;
 
-  let parsed: unknown;
-  if (typeof body === "string") {
-    try {
-      parsed = JSON.parse(body);
-    } catch {
-      return false;
-    }
-  } else {
-    parsed = body;
-  }
+  const digest = createHmac("sha256", secret)
+    .update(payload ?? body, "utf8")
+    .digest(encoding);
 
-  const canonical = canonicalize(parsed);
-  const key = Buffer.from(secret, "base64");
-  const digest = createHmac("sha256", key).update(canonical, "utf8").digest("hex");
-  const expected = Buffer.from(`sha256=${digest}`);
-  const received = Buffer.from(signature.trim());
+  const expected = Buffer.from(digest);
+  const received = Buffer.from(signature.trim().replace(/^sha256=/i, ""));
 
   return expected.length === received.length && timingSafeEqual(expected, received);
 }
 
 /**
- * Verifies the signature and returns the parsed, typed event.
- * Throws {@link WebhookVerificationError} if the signature is invalid.
- *
- * ```ts
- * app.post("/webhooks/etherfuse", express.raw({ type: "application/json" }), (req, res) => {
- *   const event = constructEvent(req.body.toString("utf8"), req.get("X-Signature"), secret);
- *   if (event.type === "order_updated") { ... }
- *   res.sendStatus(200);
- * });
- * ```
+ * Verify the signature and return the parsed JSON body.
+ * Throws {@link WebhookVerificationError} when it doesn't check out, so a
+ * forged notification can never reach your handler by accident.
  */
-export function constructEvent<T extends WebhookEvent = WebhookEvent>(
-  body: string | object,
-  signature: string | null | undefined,
-  secret: string,
-): T {
-  if (!verifySignature({ body, signature, secret })) {
+export function constructEvent<T = unknown>(options: VerifyHmacOptions): T {
+  if (!verifyHmacSignature(options)) {
     throw new WebhookVerificationError("Invalid webhook signature.");
   }
-  return (typeof body === "string" ? JSON.parse(body) : body) as T;
+  return JSON.parse(options.body) as T;
 }

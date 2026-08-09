@@ -1,24 +1,21 @@
 /**
- * Frontend example (React): render a PIX QR and exchange rates.
+ * Frontend example (React): render a PIX QR in the browser.
  *
- * NEVER expose your Etherfuse API key in the frontend: orders are created in
- * your backend and the frontend only receives the "copia e cola" code. The
- * Lookup API is public, so LookupClient CAN be used directly in the browser.
+ * NEVER put a processor's API key in the frontend: charges are created in
+ * your backend, and the frontend only receives the "copia e cola" code it
+ * hands back. Building the QR image from that code is pure client-side work
+ * — no key, no network.
  */
 
 import { useEffect, useState } from "react";
-import { Pix, LookupClient } from "noa-pay";
-
-const lookup = new LookupClient();
+import { Pix } from "noa-pay";
 
 export function PixCheckout({ pixCode }: { pixCode: string }) {
   const [qrUrl, setQrUrl] = useState<string>();
-  const [rate, setRate] = useState<string>();
 
   useEffect(() => {
-    // The backend created the order and handed us the copia-e-cola code:
+    // The backend created the charge and handed us the copia-e-cola code:
     Pix.fromCode(pixCode, { validate: false }).toDataURL({ width: 280 }).then(setQrUrl);
-    lookup.usdToBrl().then((pair) => setRate(pair?.rate));
   }, [pixCode]);
 
   const parsed = Pix.parse(pixCode);
@@ -30,7 +27,6 @@ export function PixCheckout({ pixCode }: { pixCode: string }) {
       <p>
         {parsed.merchantName} — R$ {parsed.amount}
       </p>
-      {rate && <p>1 USD ≈ R$ {rate}</p>}
       <button onClick={() => navigator.clipboard.writeText(pixCode)}>
         Copy PIX code
       </button>
@@ -38,7 +34,7 @@ export function PixCheckout({ pixCode }: { pixCode: string }) {
   );
 }
 
-/** You can also generate your own static charge QRs, no backend needed: */
+/** You can also generate your own static charge QRs, no backend and no processor at all: */
 export function StaticPixQr() {
   const [svg, setSvg] = useState<string>();
 

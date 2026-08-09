@@ -1,9 +1,10 @@
 /**
  * Molecule: PIX (BR Code EMV® QRCPS-MPM).
  *
- * - `Pix.create(...)` builds a static payment QR from a PIX key.
- * - `Pix.fromCode(...)` wraps an existing "copia e cola" (e.g. the one
- *   Etherfuse returns on a BRL onramp order) to render it as a QR.
+ * - `Pix.create(...)` builds a static payment QR from a PIX key — collect in
+ *   Brazil with no processor and no API keys at all.
+ * - `Pix.fromCode(...)` wraps an existing "copia e cola" (e.g. the one a
+ *   processor returns on a BRL charge) to render it as a QR.
  * - `PixQr` renders the payload as a Data URL (PNG) or SVG, in the browser and Node.
  */
 
@@ -123,8 +124,8 @@ export class Pix {
   }
 
   /**
-   * Wraps an existing "copia e cola" code (e.g. the one returned by
-   * Etherfuse when creating a BRL onramp order) to render it as a QR.
+   * Wraps an existing "copia e cola" code (e.g. the `qr` a Mercado Pago PIX
+   * charge comes back with) to render it as a QR.
    */
   static fromCode(code: string, { validate = true }: { validate?: boolean } = {}): PixQr {
     const trimmed = code.trim();

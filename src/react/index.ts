@@ -2,8 +2,8 @@
  * noa-pay/react — presentational payment UI kit.
  *
  * Client-safe: no network calls, no API keys. Components take plain typed
- * props; use `noa-pay/react/server` to turn SDK responses
- * (RampOrderData, Charge, Order, OrderReceipt...) into those props.
+ * props; use `noa-pay/react/server` to turn SDK responses (`Payment`,
+ * `PaymentState`, `Charge`, `CryptoQuote`) into those props.
  */
 
 export * from "./primitives";

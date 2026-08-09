@@ -1,59 +1,46 @@
 /**
- * Tests for the `confirmOrderOnReturn` fallback in
- * `examples/mercadopago/confirm-order-on-return.ts` — settles an order when
- * the user returns from checkout before the Mercado Pago webhook has arrived.
+ * Tests for the `confirmPaymentOnReturn` fallback in
+ * `examples/mercadopago/confirm-order-on-return.ts` — resolves a payment when
+ * the buyer returns from checkout before the Mercado Pago webhook has arrived.
  *
- * Drives the exact `ramp`/`provider`/`mp` instances the runnable script uses
- * (exported for this purpose), so this is the same end-to-end path, just
- * without going through `main()`.
+ * Drives the exact `noa`/`mp` instances the runnable script uses (exported
+ * for this purpose), so this is the same end-to-end path, just without going
+ * through `main()`.
  */
 
 import { describe, expect, it } from "vitest";
-import { confirmOrderOnReturn, ramp, mp } from "../examples/mercadopago/confirm-order-on-return";
+import { confirmPaymentOnReturn, noa, mp } from "../examples/mercadopago/confirm-order-on-return";
 
-function extractPaymentId(webhookBody: string): string {
-  return String((JSON.parse(webhookBody) as { data: { id: number } }).data.id);
-}
+describe("confirmPaymentOnReturn", () => {
+  it("reports a payment as approved once it has actually been paid", async () => {
+    const payment = await noa.createPayment({ amount: 50_000, currency: "ARS", method: "link" });
+    mp.pay(payment.id);
 
-describe("confirmOrderOnReturn", () => {
-  it("settles an order when the user returns before the webhook lands", async () => {
-    const order = await ramp.onramp({
-      provider: "mercadopago",
-      amount: 50_000,
-      currency: "ARS",
-      wallet: "USER_WALLET",
-      method: "link",
-    });
+    const result = await confirmPaymentOnReturn(payment.reference);
 
-    const webhook = mp.pay(order.charge!.id);
-    const paymentId = extractPaymentId(webhook.body);
-
-    const result = await confirmOrderOnReturn(order.id, paymentId);
-    expect(result).toEqual({ status: "completed", outcome: "settled", alreadyProcessed: false });
-
-    const updated = await ramp.getOrder(order.id);
-    expect(updated?.status).toBe("completed");
+    expect(result.paid).toBe(true);
+    expect(result.status).toBe("approved");
+    expect(result.payment?.amount).toBe(50_000);
+    expect(result.payment?.reference).toBe(payment.reference);
   });
 
-  it("is idempotent: confirming twice doesn't settle twice", async () => {
-    const order = await ramp.onramp({
-      provider: "mercadopago",
-      amount: 20_000,
-      currency: "ARS",
-      wallet: "USER_WALLET_2",
-      method: "link",
-    });
-    const webhook = mp.pay(order.charge!.id);
-    const paymentId = extractPaymentId(webhook.body);
+  it("is read-only: checking twice reports the same thing", async () => {
+    const payment = await noa.createPayment({ amount: 20_000, currency: "ARS", method: "link" });
+    mp.pay(payment.id);
 
-    await confirmOrderOnReturn(order.id, paymentId);
-    const second = await confirmOrderOnReturn(order.id, paymentId);
+    const first = await confirmPaymentOnReturn(payment.reference);
+    const second = await confirmPaymentOnReturn(payment.reference);
 
-    expect(second).toEqual({ status: "completed", alreadyProcessed: true });
+    expect(second).toEqual(first);
   });
 
-  it("returns not_found for an unknown order", async () => {
-    const result = await confirmOrderOnReturn("does-not-exist", "1");
-    expect(result).toEqual({ status: "not_found", alreadyProcessed: false });
+  it("reports unpaid while nobody has paid — the redirect alone proves nothing", async () => {
+    const payment = await noa.createPayment({ amount: 10_000, currency: "ARS", method: "link" });
+
+    expect(await confirmPaymentOnReturn(payment.reference)).toEqual({ status: "unpaid", paid: false });
+  });
+
+  it("reports unpaid for a reference that was never charged", async () => {
+    expect(await confirmPaymentOnReturn("does-not-exist")).toEqual({ status: "unpaid", paid: false });
   });
 });

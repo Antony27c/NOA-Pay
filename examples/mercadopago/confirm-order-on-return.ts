@@ -1,14 +1,22 @@
 /**
- * Confirm-on-return fallback: when the user comes back to your app from
- * Mercado Pago's checkout before the webhook has arrived (slow delivery, or
- * a local dev server MP can't reach), re-check the payment through the same
- * verified pipeline instead of re-implementing signature/amount/idempotency
- * checks by hand.
+ * Confirm-on-return: when the buyer comes back to your app from Mercado
+ * Pago's checkout before the webhook has arrived (slow delivery, or a local
+ * dev server MP can't reach), check the payment for real instead of
+ * believing the redirect.
+ *
+ * The redirect carries `?status=approved&payment_id=...` — query parameters,
+ * which anyone can type. This asks Mercado Pago's API about YOUR reference
+ * and trusts only the answer, which is the same thing the webhook path does.
+ *
+ * Note it looks the payment up by `reference`, not by the id the charge came
+ * back with: a Checkout Pro charge's id is a *preference* id, and the payment
+ * the buyer makes has a different id entirely. The reference is yours and
+ * spans both.
  *
  * Run with: npx tsx examples/mercadopago/confirm-order-on-return.ts
  */
 
-import { NoaRamp, MercadoPagoProvider, FiatCurrency } from "../../src/index";
+import { NoaPay, FiatCurrency, type PaymentState } from "../../src/index";
 import { createMockMercadoPago } from "../helpers/mock-mercadopago";
 import { isMainModule } from "../helpers/isMain";
 import { randomArsAmount } from "../helpers/random";
@@ -19,63 +27,53 @@ import { printQr } from "../helpers/qr";
 // to point this at the real Mercado Pago sandbox.
 export const mp = createMockMercadoPago({ webhookSecret: "demo-secret" });
 
-export const provider = new MercadoPagoProvider({
-  accessToken: "TEST-demo",
-  webhookSecret: "demo-secret",
-  fetch: mp.fetchImpl,
-});
-
-export const ramp = new NoaRamp({
-  providers: [provider],
-  oracle: { getRate: async () => 1000 },
-  settlement: async ({ wallet, amount, asset }) => {
-    console.log(`   ⛓  releasing ${amount} ${asset} → ${wallet}`);
-    return { txId: "simulated-tx" };
+export const noa = new NoaPay({
+  mercadopago: {
+    accessToken: "TEST-demo",
+    webhookSecret: "demo-secret",
+    fetch: mp.fetchImpl,
   },
 });
 
+/** What your return route learned about the payment. */
+export interface ConfirmResult {
+  /** `"unpaid"` when Mercado Pago has no payment against this reference yet. */
+  status: PaymentState["status"] | "unpaid";
+  /** True only when Mercado Pago itself says the money is in. */
+  paid: boolean;
+  payment?: PaymentState;
+}
+
 /**
- * Call this from your "return from checkout" route. Idempotent: if the
- * webhook already settled the order (it won the race), this is a no-op.
+ * Call this from your "return from checkout" route with the reference you
+ * created the payment with. Safe to call repeatedly — it only reads.
  *
- * `buildTestWebhook` signs a real notification for a real payment id — not
- * fake data, just built locally instead of delivered by Mercado Pago. That
- * re-enters the exact verify → re-fetch → amount-check → settle pipeline
- * `ramp.handleWebhook` uses for real webhooks, instead of duplicating those
- * checks by hand against `paymentId`.
+ * Fulfilment stays idempotent on your side: this and the webhook race each
+ * other on every real payment, and both will report the same `approved`.
  */
-export async function confirmOrderOnReturn(orderId: string, paymentId: string) {
-  const order = await ramp.getOrder(orderId);
-  if (!order) return { status: "not_found" as const, alreadyProcessed: false };
-  if (order.status === "completed" || order.status === "settling") {
-    return { status: order.status, alreadyProcessed: true };
-  }
-
-  const webhookRequest = await provider.buildTestWebhook(paymentId);
-  const result = await ramp.handleWebhook("mercadopago", webhookRequest);
-
-  const updated = await ramp.getOrder(orderId);
-  return { status: updated?.status ?? order.status, outcome: result.outcome, alreadyProcessed: false };
+export async function confirmPaymentOnReturn(reference: string): Promise<ConfirmResult> {
+  const payment = await noa.findPayment(reference);
+  if (!payment) return { status: "unpaid", paid: false };
+  return { status: payment.status, paid: payment.status === "approved", payment };
 }
 
 async function main() {
-  const order = await ramp.onramp({
-    provider: "mercadopago",
+  const payment = await noa.createPayment({
     amount: randomArsAmount(),
     currency: FiatCurrency.ARS,
-    wallet: "USER_WALLET",
     method: "link",
+    description: "noa-pay demo — confirm on return",
   });
-  console.log("order created:", order.id, "| pay at:", order.charge?.link);
-  await printQr(order.charge?.qr ?? order.charge?.link, "Payment link QR");
+  console.log("payment created:", payment.reference, "| pay at:", payment.link);
+  await printQr(payment.qr, "Payment QR");
 
-  // Simulate the user paying, then returning to your app with the payment id
-  // Mercado Pago appends to the redirect URL (`?payment_id=...`).
-  const webhook = mp.pay(order.charge!.id);
-  const paymentId = String((JSON.parse(webhook.body) as { data: { id: number } }).data.id);
+  console.log("before paying:  ", await confirmPaymentOnReturn(payment.reference));
 
-  console.log("confirming:         ", await confirmOrderOnReturn(order.id, paymentId));
-  console.log("confirming again:    ", await confirmOrderOnReturn(order.id, paymentId));
+  // Simulate the buyer paying, then landing back on your `back_urls.success`.
+  mp.pay(payment.id);
+
+  console.log("after paying:   ", (await confirmPaymentOnReturn(payment.reference)).status);
+  console.log("checked again:  ", (await confirmPaymentOnReturn(payment.reference)).status);
 }
 
 if (isMainModule(import.meta.url)) {

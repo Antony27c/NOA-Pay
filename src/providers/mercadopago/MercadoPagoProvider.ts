@@ -22,19 +22,19 @@
  *                the account.
  *
  * `createCharge` (the generic {@link PaymentProvider} interface method used
- * by `NoaRamp`) still exists and dispatches to the method above that
- * matches `request.method` — use it when you're going through `NoaRamp`;
- * call `createPaymentLink`/`createPixCharge` directly when you're only
- * using this provider on its own.
+ * by `NoaPay`) still exists and dispatches to the method above that matches
+ * `request.method` — use it when you're going through `NoaPay`; call
+ * `createPaymentLink`/`createPixCharge` directly when you're only using this
+ * provider on its own.
  *
  * MULTI-ACCOUNT: Mercado Pago issues a SEPARATE merchant account (and access
  * token) per country — an Argentina token cannot process a Brazil/PIX
  * charge, and vice versa. Rather than one provider instance per country,
  * pass every account into ONE `new MercadoPagoProvider({ accounts: {...} })`
- * — see {@link MercadoPagoProviderOptions.accounts}. Register that single
- * instance once with `NoaRamp`; `ramp.onramp({ provider: "mercadopago",
- * currency: "ARS" | "BRL", ... })` routes to the right account by currency
- * automatically. `getCharge`/`verifyWebhook` don't get a currency hint
+ * — see {@link MercadoPagoProviderOptions.accounts}. Hand that single
+ * instance to `NoaPay`; `noa.createPayment({ currency: "ARS" | "BRL", ... })`
+ * routes to the right account by currency automatically.
+ * `getCharge`/`verifyWebhook` don't get a currency hint
  * (Mercado Pago's webhook payload doesn't carry one), so they try every
  * configured account in turn and use whichever one actually recognizes the
  * charge/signature — safe, since a payment id or HMAC secret only ever
@@ -126,7 +126,7 @@ export type MercadoPagoPaymentLinkRequest = Omit<CreateChargeRequest, "method">;
 export type MercadoPagoPixChargeRequest = Omit<CreateChargeRequest, "method" | "currency">;
 
 export interface MercadoPagoProviderOptions extends Partial<MercadoPagoAccountCredentials> {
-  /** Provider name used to select it on each `ramp.onramp/offramp` call. Default: `"mercadopago"`. */
+  /** Provider name used to select it on each `noa.createPayment(...)` call. Default: `"mercadopago"`. */
   name?: string;
   /** Countries this instance can operate in. Default: all seven Mercado Pago markets (AR, BR, MX, CL, CO, PE, UY). */
   regions?: readonly string[];
@@ -578,9 +578,9 @@ export class MercadoPagoProvider implements PaymentProvider {
    * `id:...;request-id:...;ts:...;` manifest).
    *
    * Meant for sandbox/local testing: create a test payment, then feed the
-   * result straight into `ramp.handleWebhook("mercadopago", request)` (or
-   * POST it to your endpoint) to exercise the full verify → parse → fetch →
-   * settle pipeline without exposing a public URL.
+   * result straight into `noa.handleWebhook(request)` (or POST it to your
+   * endpoint) to exercise the full verify → parse → fetch pipeline without
+   * exposing a public URL.
    *
    * @param currency Which configured account's `webhookSecret` to sign
    * with, when you operate more than one (see {@link

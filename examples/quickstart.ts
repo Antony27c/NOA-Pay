@@ -1,12 +1,13 @@
 /**
- * Quickstart: sell USDC via Mercado Pago with an automatic release.
+ * Quickstart: charge someone through Mercado Pago and check whether they paid.
  *
  * Run with: npx tsx examples/quickstart.ts
  * Env vars: MP_AR_ACCESS_TOKEN and/or MP_BR_ACCESS_TOKEN in .env
  *           MP_AR_WEBHOOK_SECRET / MP_BR_WEBHOOK_SECRET (optional, verifies the x-signature header)
  */
 
-import { NoaRamp, CoinGeckoOracle, MercadoPagoProvider, FiatCurrency, Asset } from "../src/index";
+import "dotenv/config";
+import { NoaPay, FiatCurrency } from "../src/index";
 import { randomArsAmount, randomBrlAmount } from "./helpers/random";
 import { printQr } from "./helpers/qr";
 
@@ -20,45 +21,32 @@ if (!accessToken) {
 const currency = arToken ? FiatCurrency.ARS : FiatCurrency.BRL;
 const webhookSecret = arToken ? process.env.MP_AR_WEBHOOK_SECRET : process.env.MP_BR_WEBHOOK_SECRET;
 
-const ramp = new NoaRamp({
-  providers: [
-    new MercadoPagoProvider({
-      accessToken,
-      webhookSecret,
-      notificationUrl: "https://myapp.com/webhooks/mercadopago",
-      // Explicit, not inferred from the token — see README, "Sandbox vs. production".
-      sandbox: true,
-    }),
-  ],
-  oracle: new CoinGeckoOracle({ apiKey: process.env.COINGECKO_API_KEY }), // key optional
-  // Replace with your real transfer (custodial API, signer, exchange...).
-  settlement: async ({ wallet, amount, asset }) => {
-    console.log(`→ releasing ${amount} ${asset} to ${wallet}`);
-    return { txId: "simulated-tx" };
+const noa = new NoaPay({
+  mercadopago: {
+    accessToken,
+    webhookSecret,
+    notificationUrl: "https://myapp.com/webhooks/mercadopago",
+    // Explicit, not inferred from the token — see README, "Sandbox vs. production".
+    sandbox: true,
   },
 });
 
 async function main() {
-  // Build the payment: the CoinGecko rate + your spread are locked here.
-  const order = await ramp.onramp({
-    provider: "mercadopago",
+  const payment = await noa.createPayment({
     amount: currency === FiatCurrency.ARS ? randomArsAmount() : randomBrlAmount(),
     currency,
-    asset: Asset.USDC,
-    spread: 0.02, // 2% margin
-    wallet: "USER_WALLET_ADDRESS",
-    method: "link",
-    description: "Buy USDC",
+    description: "noa-pay quickstart",
   });
 
-  console.log("Pay here:   ", order.charge?.link);
-  console.log("Rate:       ", order.quote.rate, "→ effective", order.quote.effectiveRate);
-  console.log("USDC to send:", order.quote.cryptoAmount);
-  await printQr(order.charge?.qr ?? order.charge?.link, "Payment link QR");
+  console.log("Reference: ", payment.reference); // yours — match webhooks against this
+  console.log("Pay here:  ", payment.link);
+  await printQr(payment.qr, "Payment QR");
 
-  // From here on, everything is automatic: when Mercado Pago notifies the
-  // payment (see examples/mercadopago/webhook-server.ts), the engine verifies
-  // it, checks the amount, and calls `settlement` to release the USDC.
+  // Whether they've paid. In production the webhook tells you first (see
+  // examples/mercadopago/webhook-server.ts); this same call is the backstop
+  // for when the notification is slow or your endpoint was unreachable.
+  const state = await noa.findPayment(payment.reference);
+  console.log("Status:    ", state?.status ?? "nobody has paid yet");
 }
 
 main().catch(console.error);

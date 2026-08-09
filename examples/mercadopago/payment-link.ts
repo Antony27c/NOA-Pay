@@ -13,12 +13,12 @@
  */
 
 import "dotenv/config";
-import { MercadoPagoProvider, FiatCurrency, type Charge } from "../../src/index";
+import { NoaPay, FiatCurrency, type Payment } from "../../src/index";
 import { isMainModule } from "../helpers/isMain";
 import { randomArsAmount, randomBrlAmount, randomReference } from "../helpers/random";
 import { printQr } from "../helpers/qr";
 
-export async function createPaymentLinkExample(): Promise<Charge | null> {
+export async function createPaymentLinkExample(): Promise<Payment | null> {
   const arToken = process.env.MP_AR_ACCESS_TOKEN;
   const brToken = process.env.MP_BR_ACCESS_TOKEN;
   const accessToken = arToken || brToken;
@@ -29,32 +29,36 @@ export async function createPaymentLinkExample(): Promise<Charge | null> {
   const currency = arToken ? FiatCurrency.ARS : FiatCurrency.BRL;
   const webhookSecret = arToken ? process.env.MP_AR_WEBHOOK_SECRET : process.env.MP_BR_WEBHOOK_SECRET;
 
-  const mercadopago = new MercadoPagoProvider({
-    accessToken,
-    webhookSecret,
-    // Hardcoded on purpose: this is a test script, and the token's prefix
-    // alone can't tell sandbox and production apart (Mercado Pago issues
-    // "APP_USR-..." for both real accounts and "usuario de prueba" test
-    // accounts) — sandbox/production is a config decision you make in your
-    // own code, not something read from .env. Flip this to `false` in your
-    // own integration once you're ready to go live.
-    sandbox: true,
+  const noa = new NoaPay({
+    mercadopago: {
+      accessToken,
+      webhookSecret,
+      // Hardcoded on purpose: this is a test script, and the token's prefix
+      // alone can't tell sandbox and production apart (Mercado Pago issues
+      // "APP_USR-..." for both real accounts and "usuario de prueba" test
+      // accounts) — sandbox/production is a config decision you make in your
+      // own code, not something read from .env. Flip this to `false` in your
+      // own integration once you're ready to go live.
+      sandbox: true,
+    },
   });
 
   // Random amount + reference each run — a fixed one is unrealistic for a
-  // "demo" and can collide with an order a previous run already left behind.
-  const charge = await mercadopago.createPaymentLink({
+  // "demo" and can collide with a payment a previous run already left behind.
+  const payment = await noa.createPayment({
     amount: currency === FiatCurrency.ARS ? randomArsAmount() : randomBrlAmount(),
     currency,
     reference: randomReference(),
+    method: "link",
     description: "noa-pay demo — payment link",
   });
 
-  console.log(`Payment link (${currency}):`, charge.link);
-  // Checkout Pro links have no native QR — encode the link itself so it's
-  // still scannable straight from the terminal during a live test.
-  await printQr(charge.qr ?? charge.link, "Payment link QR");
-  return charge;
+  console.log(`Payment link (${currency}):`, payment.link);
+  console.log("Reference:", payment.reference, "— match webhooks and status lookups against this");
+  // Checkout Pro links have no native QR, so `payment.qr` is the link itself
+  // (`synthesizedQr: true`) — still scannable straight from the terminal.
+  await printQr(payment.qr, "Payment link QR");
+  return payment;
 }
 
 if (isMainModule(import.meta.url)) {

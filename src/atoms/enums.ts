@@ -1,67 +1,24 @@
 /**
- * Atom: the library's single standard for chain/asset/currency/country
- * identifiers. Every provider and client imports these instead of typing
- * raw string literals, so `Chain.Stellar` and `"Stellar"` (or `"stellar "`,
- * or `"stellar"` typo'd as `"steller"`) can never silently diverge — a typo
- * becomes a compile error instead of a 404 from a provider API.
+ * Atom: the library's single standard for currency/country/asset
+ * identifiers. Every provider imports these instead of typing raw string
+ * literals, so `FiatCurrency.ARS` and `"ARS"` (or `"ars "`, or `"ARG"`
+ * typo'd) can never silently diverge — a typo becomes a compile error
+ * instead of a 400 from a provider API.
  *
  * Each export is a frozen const object AND, under the same name, a union
- * type of its values (`typeof Chain[keyof typeof Chain]`) — a well-known
- * TypeScript pattern that lets `Chain` work both as a namespace of values
- * (`Chain.Stellar`) and as a type annotation (`chain: Chain`).
+ * type of its values (`typeof FiatCurrency[keyof typeof FiatCurrency]`) — a
+ * well-known TypeScript pattern that lets `FiatCurrency` work both as a
+ * namespace of values (`FiatCurrency.ARS`) and as a type annotation
+ * (`currency: FiatCurrency`).
  *
- * These are plain string enums, not opaque/branded types: a `Chain` IS the
- * string `"stellar"` at runtime, so existing API calls that expect that
- * exact string keep working unchanged — this only adds a typed front door,
- * it doesn't change what goes over the wire.
+ * These are plain string enums, not opaque/branded types: a `FiatCurrency`
+ * IS the string `"ARS"` at runtime, so API calls that expect that exact
+ * string keep working unchanged — this only adds a typed front door.
  */
 
 // ---------------------------------------------------------------------------
-// Chain — blockchains every provider/client in this library can target.
-// ---------------------------------------------------------------------------
-
-export const Chain = {
-  Stellar: "stellar",
-  Solana: "solana",
-  Base: "base",
-  Polygon: "polygon",
-  Monad: "monad",
-} as const;
-
-export type Chain = (typeof Chain)[keyof typeof Chain];
-
-// ---------------------------------------------------------------------------
-// Asset — crypto asset symbols. Stablebonds (CETES, TESOURO, CARN, JOGO) are
-// Etherfuse's own tokenized products; their per-chain mint/issuer addresses
-// are NEVER hardcoded here — resolve them at runtime from
-// `client.lookup.stablebonds()` or `client.assets.list()`, per Etherfuse's
-// own guidance. This enum only standardizes the symbol, not the address.
-// ---------------------------------------------------------------------------
-
-export const Asset = {
-  USDC: "USDC",
-  USDT: "USDT",
-  DAI: "DAI",
-  BTC: "BTC",
-  ETH: "ETH",
-  SOL: "SOL",
-  XLM: "XLM",
-  /** Etherfuse stablebond, MXN-denominated. */
-  CETES: "CETES",
-  /** Etherfuse stablebond, BRL-denominated. */
-  TESOURO: "TESOURO",
-  /** Etherfuse stablebond, BRL-denominated. */
-  CARN: "CARN",
-  /** Etherfuse stablebond, MXN-denominated. Catalog spells it "JoGo". */
-  JOGO: "JoGo",
-  EURO: "EURO",
-} as const;
-
-export type Asset = (typeof Asset)[keyof typeof Asset];
-
-// ---------------------------------------------------------------------------
-// FiatCurrency — ISO 4217 codes for every fiat rail this library speaks
-// (Mercado Pago's 7 markets; Etherfuse currently only settles BRL/MXN).
+// FiatCurrency — ISO 4217 codes for every market this library can collect in
+// (Mercado Pago's seven). A custom provider can accept any other code.
 // ---------------------------------------------------------------------------
 
 export const FiatCurrency = {
@@ -92,3 +49,47 @@ export const Country = {
 } as const;
 
 export type Country = (typeof Country)[keyof typeof Country];
+
+// ---------------------------------------------------------------------------
+// Asset — crypto symbols the rate oracle can price a payment in. Used for
+// PRICING only (`NoaPay.quoteCrypto`); this library never moves crypto.
+// ---------------------------------------------------------------------------
+
+export const Asset = {
+  USDC: "USDC",
+  USDT: "USDT",
+  DAI: "DAI",
+  BTC: "BTC",
+  ETH: "ETH",
+  SOL: "SOL",
+  XLM: "XLM",
+} as const;
+
+export type Asset = (typeof Asset)[keyof typeof Asset];
+
+/** The payment methods a rail can build, as values (the type lives in `core/types`). */
+export const PaymentMethods = {
+  Link: "link",
+  Qr: "qr",
+  Transfer: "transfer",
+  Auto: "auto",
+} as const;
+
+/** Normalized payment statuses, as values (the type lives in `core/types`). */
+export const PaymentStatuses = {
+  Pending: "pending",
+  Approved: "approved",
+  Rejected: "rejected",
+  Refunded: "refunded",
+  Canceled: "canceled",
+  Expired: "expired",
+} as const;
+
+/** Statuses from which a payment no longer advances. */
+export const TERMINAL_PAYMENT_STATUSES = [
+  PaymentStatuses.Approved,
+  PaymentStatuses.Rejected,
+  PaymentStatuses.Refunded,
+  PaymentStatuses.Canceled,
+  PaymentStatuses.Expired,
+] as const;

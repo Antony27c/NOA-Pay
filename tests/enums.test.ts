@@ -1,38 +1,17 @@
-/**
- * Tests for the standard Chain/Asset/FiatCurrency/Country enums and their
- * backward-compatible aliases (`Blockchains`/`FiatCurrencies` from
- * `@/atoms/constants`, kept so existing imports don't break).
- */
+/** Tests for the standard FiatCurrency/Country/Asset identifiers. */
 
 import { describe, expect, it } from "vitest";
-import { Chain, Asset, FiatCurrency, Country } from "@/atoms/enums";
-import { Blockchains, FiatCurrencies } from "@/atoms/constants";
-
-describe("Chain", () => {
-  it("exposes every blockchain the library talks to", () => {
-    expect(Chain).toEqual({
-      Stellar: "stellar",
-      Solana: "solana",
-      Base: "base",
-      Polygon: "polygon",
-      Monad: "monad",
-    });
-  });
-});
-
-describe("Asset", () => {
-  it("standardizes crypto symbols, including Etherfuse's stablebonds", () => {
-    expect(Asset.USDC).toBe("USDC");
-    expect(Asset.XLM).toBe("XLM");
-    expect(Asset.CETES).toBe("CETES");
-    expect(Asset.TESOURO).toBe("TESOURO");
-    expect(Asset.CARN).toBe("CARN");
-    expect(Asset.JOGO).toBe("JoGo");
-  });
-});
+import {
+  Asset,
+  Country,
+  FiatCurrency,
+  PaymentMethods,
+  PaymentStatuses,
+  TERMINAL_PAYMENT_STATUSES,
+} from "@/atoms/enums";
 
 describe("FiatCurrency", () => {
-  it("covers every Mercado Pago / Koywe market", () => {
+  it("covers every Mercado Pago market", () => {
     expect(Object.values(FiatCurrency).sort()).toEqual(
       ["ARS", "BRL", "CLP", "COP", "MXN", "PEN", "UYU"].sort(),
     );
@@ -47,12 +26,26 @@ describe("Country", () => {
   });
 });
 
-describe("backward-compatible aliases", () => {
-  it("Blockchains from @/atoms/constants is the same object as Chain", () => {
-    expect(Blockchains).toBe(Chain);
+describe("Asset", () => {
+  it("standardizes the crypto symbols the oracle can price a payment in", () => {
+    expect(Asset.USDC).toBe("USDC");
+    expect(Asset.XLM).toBe("XLM");
+    expect(Object.values(Asset)).toContain("BTC");
+  });
+});
+
+describe("PaymentMethods / PaymentStatuses", () => {
+  it("exposes the four request methods, with `auto` among them", () => {
+    expect(Object.values(PaymentMethods).sort()).toEqual(["auto", "link", "qr", "transfer"]);
   });
 
-  it("FiatCurrencies from @/atoms/constants is the same object as FiatCurrency", () => {
-    expect(FiatCurrencies).toBe(FiatCurrency);
+  it("treats every status except `pending` as terminal", () => {
+    const terminal = [...TERMINAL_PAYMENT_STATUSES];
+    expect(terminal).not.toContain(PaymentStatuses.Pending);
+    expect(terminal.sort()).toEqual(
+      Object.values(PaymentStatuses)
+        .filter((s) => s !== PaymentStatuses.Pending)
+        .sort(),
+    );
   });
 });

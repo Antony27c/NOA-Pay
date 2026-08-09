@@ -1,5 +1,6 @@
 /**
- * CoinGecko-backed rate oracle.
+ * CoinGecko-backed rate oracle — prices a payment listed in fiat in a crypto
+ * asset (see `NoaPay.quoteCrypto`). Pricing only: nothing here moves funds.
  *
  * Uses the public `/simple/price` endpoint (no key required; a demo or pro
  * key can be supplied for higher limits). Results are cached briefly so a
@@ -114,13 +115,14 @@ export class CoinGeckoOracle implements RateOracle {
 }
 
 /**
- * Apply a spread to a mid-market rate.
- * Onramp: the user pays more fiat per crypto unit → `rate * (1 + spread)`.
- * Offramp: the user receives less fiat per crypto unit → `rate * (1 - spread)`.
+ * Apply your margin to a mid-market rate: `rate * (1 + spread)`.
+ *
+ * The result is fiat per crypto unit, so a positive spread means the payer
+ * hands over less crypto for the same listed price — the margin is yours.
  */
-export function applySpread(rate: number, spread: number, direction: "onramp" | "offramp"): number {
+export function applySpread(rate: number, spread: number): number {
   if (spread < 0 || spread >= 1) {
     throw new OracleError(`Invalid spread ${spread}. Use a fraction like 0.02 for 2%.`);
   }
-  return direction === "onramp" ? rate * (1 + spread) : rate * (1 - spread);
+  return rate * (1 + spread);
 }

@@ -1,6 +1,6 @@
-/** Error hierarchy for the provider-agnostic core. */
+/** Error hierarchy for the payment engine. */
 
-/** Base class for every error thrown by the ramp engine. */
+/** Base class for every error thrown by this library. */
 export class NoaError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -24,9 +24,6 @@ export class ProviderError extends NoaError {
 
 /** The rate oracle could not produce a price. */
 export class OracleError extends NoaError {}
-
-/** The settlement adapter failed to move the crypto leg. */
-export class SettlementError extends NoaError {}
 
 /** An incoming webhook failed signature verification. */
 export class WebhookSignatureError extends NoaError {}

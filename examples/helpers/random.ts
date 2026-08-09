@@ -1,8 +1,8 @@
 /**
- * Random amounts/references for the demo & example flows — so re-running
- * one doesn't collide with an order a previous run already created (several
- * sandboxes, Etherfuse's included, reject a second pending order for the
- * same account + amount) and so the flows don't all look identical.
+ * Random amounts/references for the demo & example flows — so re-running one
+ * doesn't collide with a charge a previous run already created (processors
+ * commonly reject a second pending charge for the same account + amount +
+ * reference) and so the flows don't all look identical.
  */
 
 import { randomUUID } from "node:crypto";

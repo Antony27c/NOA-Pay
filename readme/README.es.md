@@ -1,17 +1,36 @@
 # noa-pay
 
-Toolkit de onramp/offramp cripto para Latinoamérica. Cobrá fiat con rieles de pago regionales (QR y links de pago de Mercado Pago, PIX, SPEI) y liberá stablecoins automáticamente, con precio de CoinGecko más tu propio spread.
+Toolkit chico y agnóstico de proveedor para **cobrar pagos** en Latinoamérica. **Un solo cliente, `NoaPay`**, arma los rieles que uses — links de pago de Mercado Pago, PIX, QR presencial, USDC en Stellar, o cualquier otro procesador vía `createCustomProvider` — y te da cuatro llamadas: crear un pago, leer su estado, procesar el webhook, y cotizarlo en cripto.
+
+Esa es toda la superficie. Esta librería cobra plata; nunca mueve fondos después, y nunca toca una clave privada.
 
 **Documentación en otros idiomas:** [English](../README.md) · [Português](./README.pt-BR.md)
 
-## Características
+## Contenido
 
-- **Agnóstico de proveedor** — un solo motor, proveedores regionales enchufables (Mercado Pago incluido, PIX/SPEI vía Etherfuse, o escribí el tuyo).
-- **Onramp automático** — generás un QR o link de pago; cuando el pago se aprueba, el motor libera USDC (o cualquier activo) a la wallet del usuario.
-- **Offramp automático** — cotizás cripto → fiat y pagás a través del proveedor.
-- **Precio de CoinGecko con spread** — la cotización y tu spread quedan fijados al construir el pago.
-- **Webhooks en ambas direcciones** — consume webhooks del proveedor automáticamente (con verificación de firma) y emite tus propios webhooks firmados.
-- **TypeScript, sin dependencias pesadas** — Node ≥ 18. La librería nunca toca claves privadas; el envío de cripto es tuyo.
+- [Instalación](#instalación)
+- [Inicio rápido](#inicio-rápido)
+- [Las cuatro llamadas](#las-cuatro-llamadas)
+- [Características](#características)
+- [Configuración](#configuración)
+- [Probalo localmente (sin credenciales)](#probalo-localmente-sin-credenciales)
+- [Mercado Pago](#mercado-pago)
+  - [Sandbox vs. producción](#sandbox-vs-producción)
+  - [Multicuenta: un comercio por país](#multicuenta-un-comercio-por-país)
+  - [Link de pago vs. PIX](#link-de-pago-vs-pix)
+  - [Verificación de webhooks](#verificación-de-webhooks)
+- [Cómo saber si alguien pagó](#cómo-saber-si-alguien-pagó)
+- [Cobrar en USDC](#cobrar-en-usdc)
+- [Proveedores propios](#proveedores-propios)
+- [Emitir tus propios webhooks](#emitir-tus-propios-webhooks)
+- [Cotizar un pago en cripto](#cotizar-un-pago-en-cripto)
+- [QR PIX independientes](#qr-pix-independientes)
+- [Kit de UI en React](#kit-de-ui-en-react)
+- [Modelo de seguridad](#modelo-de-seguridad)
+- [Identificadores estándar](#identificadores-estándar)
+- [Errores](#errores)
+- [Scripts](#scripts)
+- [Licencia](#licencia)
 
 ## Instalación
 
@@ -19,203 +38,302 @@ Toolkit de onramp/offramp cripto para Latinoamérica. Cobrá fiat con rieles de 
 npm install noa-pay
 ```
 
-## Probalo localmente (sin credenciales)
+Node ≥ 18, ESM y CJS, tipos de TypeScript incluidos. Sin SDK de ningún proveedor: todo habla la API REST cruda con `fetch`.
 
-El repo incluye un simulador de Mercado Pago para ejecutar cada acción offline:
-
-```bash
-npm run demo      # runner de consola: quote → link → QR → webhook → liberación automática de USDC → offramp
-npm run demo:ui   # playground web en http://localhost:4000 con un botón por acción
-```
-
-## Inicio rápido: vender USDC vía Mercado Pago
+## Inicio rápido
 
 ```ts
-import { NoaRamp, CoinGeckoOracle, MercadoPagoProvider } from "noa-pay";
+import { NoaPay, FiatCurrency } from "noa-pay";
 
-const ramp = new NoaRamp({
-  providers: [
-    new MercadoPagoProvider({
-      accessToken: process.env.MP_ACCESS_TOKEN,
-      webhookSecret: process.env.MP_WEBHOOK_SECRET,
-      notificationUrl: "https://miapp.com/webhooks/mercadopago",
-    }),
-  ],
-  oracle: new CoinGeckoOracle(),
-  // Tu código que envía la cripto. Se llama automáticamente tras el pago.
-  settlement: async ({ wallet, amount, asset }) => {
-    const txId = await miWallet.transfer(asset, amount, wallet);
-    return { txId };
+const noa = new NoaPay({
+  mercadopago: {
+    accessToken: "TU_ACCESS_TOKEN_DE_MERCADO_PAGO", // del panel de desarrolladores
+    sandbox: true, // ver "Sandbox vs. producción" para entender por qué es explícito
   },
 });
 
-// 1. Construí el pago. La cotización + spread quedan fijados acá.
-const order = await ramp.onramp({
-  provider: "mercadopago",
-  amount: 50000,          // ARS que paga el usuario
-  currency: "ARS",
-  asset: "USDC",
-  spread: 0.02,           // tu margen del 2% sobre CoinGecko
-  wallet: "WALLET_DEL_USUARIO",
-  method: "link",         // o "qr"
+const payment = await noa.createPayment({
+  amount: 5000,
+  currency: FiatCurrency.ARS,
+  description: "Pedido #1234",
 });
 
-console.log(order.charge.link);        // mandá al usuario a pagar acá
-console.log(order.quote.cryptoAmount); // USDC que va a recibir
+console.log("Pagá acá:", payment.link);
+console.log("Referencia:", payment.reference); // tuya — es contra esto que matchean los webhooks
 ```
 
+`payment.link` es una URL real de Checkout Pro. `payment.qrImage` es un data URL listo para `<img src>`: siempre está cuando hay algo escaneable, ya sea porque el riel devolvió su propio QR (PIX) o porque hubo que codificar el link en uno.
+
+## Las cuatro llamadas
+
 ```ts
-// 2. Recibí el webhook de Mercado Pago. Listo — el motor verifica la firma,
-// chequea el monto pagado y llama a tu settlement.
-app.post("/webhooks/mercadopago", express.json(), async (req, res) => {
-  const result = await ramp.handleWebhook("mercadopago", {
-    body: req.body,
-    headers: req.headers,
-    url: req.url,
-  });
-  res.sendStatus(result.status);
+// 1. Cobrar
+const payment = await noa.createPayment({ amount: 5000, currency: "ARS" });
+
+// 2. ¿Pagó? (por TU referencia — funciona en todos los rieles)
+const state = await noa.findPayment(payment.reference);
+
+// 3. El riel avisa que pasó algo
+const result = await noa.handleWebhook({ body: rawBody, headers, query });
+if (result.payment?.status === "approved") entregar(result.payment.reference);
+
+// 4. ¿Cuánto es eso en USDC? (solo precio — sin wallets ni cadenas)
+const quote = await noa.quoteCrypto({ amount: 5000, currency: "ARS", asset: "USDC" });
+```
+
+## Características
+
+- **Un solo cliente.** `NoaPay` construye y guarda cada riel que configures; `noa.providers` es la lista y `noa.providersFor("BRL")` la filtra para un selector de medios de pago.
+- **Mercado Pago**, los siete mercados (AR, BR, MX, CL, CO, PE, UY): links de pago de Checkout Pro, PIX (BRL), QR dinámico presencial, verificación de `x-signature`, payouts. Una instancia puede tener una cuenta por país.
+- **USDC en Stellar** — cotizás un carrito en fiat, entregás dirección + memo y un URI SEP-0007 escaneable, y leés si la transferencia llegó directo de Horizon. Sin clave, sin firmar, sin SDK.
+- **Cualquier otro procesador** con `createCustomProvider` — vos ponés las llamadas a la API y se mapean solos los alias comunes (`init_point`, `qr_code`, `transaction_amount`, `external_reference`…) y los estados (`paid`/`succeeded`/`accredited` → `approved`).
+- **Resultados normalizados.** Todos los rieles devuelven el mismo `Payment` y `PaymentState`, con `qr`/`qrImage` completos tenga o no el riel un QR nativo.
+- **Webhooks en ambas direcciones.** Verificá lo que entra (sin confiar nunca en el cuerpo para el resultado) y firmá y entregá tus propios eventos `payment.*`, con reintentos.
+- **QR PIX independiente** (BR Code EMV) — armá, validá y parseá un "copia e cola" sin ningún procesador.
+- **Precio en cripto** vía CoinGecko, con tu propio spread — para listar en fiat y cobrar en USDC (o al revés). Solo precio.
+- **Kit de React presentacional** (`noa-pay/react`) con mappers de servidor (`noa-pay/react/server`).
+- **Isomórfico**, liviano (solo `qrcode`) y tipado.
+
+## Configuración
+
+```ts
+const noa = new NoaPay({
+  // Mercado Pago — una cuenta, o una por país (ver "Multicuenta").
+  mercadopago: { accessToken: "...", sandbox: true, webhookSecret: "..." },
+
+  // Cualquier otro riel.
+  providers: [miProveedorStripe, miProveedorBanco],
+
+  // Se usa cuando una llamada no nombra riel y hay más de uno configurado.
+  defaultProvider: "mercadopago",
+
+  // Precio en cripto. Una instancia de RateOracle, u opciones de CoinGecko.
+  oracle: { apiKey: process.env.COINGECKO_API_KEY },
+  spread: 0.02, // margen por defecto para quoteCrypto (2%)
+
+  // Tus webhooks salientes, firmados y entregados en cada pago resuelto.
+  webhooks: { endpoints: [{ url: "https://miapp.com/hooks", secret: "..." }] },
+
+  // Cómo se generan las referencias cuando el pedido no trae una.
+  reference: () => `pedido-${Date.now()}`,
 });
 ```
 
-```ts
-// 3. Opcional: escuchá lo que pasa.
-ramp.on("payment:approved", (order) => console.log("pagado", order.id));
-ramp.on("settlement:released", (order, { txId }) => console.log("USDC enviado", txId));
-ramp.on("order:completed", (order) => console.log("completado", order.id));
+Todo es opcional. Un `NoaPay` sin rieles igual te da `quoteCrypto`.
+
+## Probalo localmente (sin credenciales)
+
+```bash
+npm run demo:ui
 ```
 
-## Cómo funciona la cotización
+Abre un checkout completo en `http://localhost:4000` — carrito, selector de medio de pago, QR/link, polling de estado en vivo y comprobante — construido con este SDK y los componentes reales de `noa-pay/react`. Con un `.env.test` vacío cada riel corre sobre un simulador de Mercado Pago en memoria: no se llama a nada externo y no se cobra nada. Cargá un `MP_*_ACCESS_TOKEN` real y ese riel habla con el sandbox de Mercado Pago de verdad. Ver [`.env.test.example`](../.env.test.example).
 
-Al construir un pago, el motor pide a CoinGecko la cotización de mercado y aplica tu spread **en ese momento**:
+`npm run demo:ui:prod` es el mismo demo contra `.env.production`, donde `MP_SANDBOX="false"` le permite crear preferencias genuinamente cobrables. Ahí nunca cae al simulador.
 
-| | Cotización efectiva | Ejemplo (cotización 1000, spread 2%) |
+## Mercado Pago
+
+### Sandbox vs. producción
+
+`sandbox` es un valor de configuración explícito, nunca inferido ni leído de un archivo de entorno:
+
+```ts
+new NoaPay({ mercadopago: { accessToken: "...", sandbox: true } });
+```
+
+Mercado Pago emite el mismo prefijo `APP_USR-...` para cuentas reales **y** para cada "usuario de prueba", así que el prefijo no prueba nada. Importa porque un checkout de sandbox debe abrirse por `sandbox_init_point`: un link de producción con credenciales de prueba renderiza un checkout inutilizable, y viceversa. `noa-pay` elige el correcto a partir de este flag.
+
+Si lo omitís, el proveedor cae en detectar el prefijo `TEST-...`.
+
+### Multicuenta: un comercio por país
+
+Mercado Pago te da una cuenta (y un access token) por país. Un token argentino no puede procesar un cobro brasileño. En vez de un cliente por país, pasalos todos juntos:
+
+```ts
+const noa = new NoaPay({
+  mercadopago: {
+    accounts: {
+      ARS: { accessToken: process.env.MP_AR_ACCESS_TOKEN!, webhookSecret: process.env.MP_AR_WEBHOOK_SECRET },
+      BRL: { accessToken: process.env.MP_BR_ACCESS_TOKEN!, webhookSecret: process.env.MP_BR_WEBHOOK_SECRET },
+    },
+  },
+});
+
+await noa.createPayment({ amount: 50000, currency: "ARS" }); // → cuenta AR
+await noa.createPayment({ amount: 100, currency: "BRL" });   // → cuenta BR
+```
+
+Cada cuenta resuelve su propio modo sandbox, secreto de webhook, URL de notificación y base URL de forma independiente.
+
+`getCharge`/`verifyWebhook` no reciben pista de moneda — el payload de Mercado Pago no la trae — así que prueban cada cuenta configurada y usan la que reconozca el pago o la firma. Eso es inequívoco, no una adivinanza: un id de pago solo existe en su propia cuenta, y un HMAC solo valida contra el secreto que lo produjo.
+
+### Link de pago vs. PIX
+
+Son rieles genuinamente distintos, así que son métodos distintos:
+
+| | `method: "link"` | `method: "qr"` (BRL) |
 |---|---|---|
-| Onramp | `rate * (1 + spread)` | el usuario paga 1020 ARS por USDC |
-| Offramp | `rate * (1 - spread)` | el usuario recibe 980 ARS por USDC |
+| Endpoint | Preferencia de Checkout Pro | `POST /v1/payments`, `payment_method_id: "pix"` |
+| Mercados | los siete | solo Brasil |
+| Sandbox | ✅ funciona | ❌ solo cuentas de producción |
+| Resultado | `payment.link` | `payment.qr` (copia e cola) + `payment.qrImage` |
 
-El desglose completo queda guardado en la orden:
+`method: "auto"` (el default) elige PIX para BRL y link de pago en el resto.
 
-```ts
-order.quote;
-// { asset: "USDC", currency: "ARS", rate: 1000, spread: 0.02,
-//   effectiveRate: 1020, fiatAmount: 50000, cryptoAmount: 49.019608, quotedAt: ... }
-```
+Mercado Pago otorga el scope de la Payments API (PIX) solo a cuentas reales de producción, así que `noa.mercadopago!.createPixCharge(...)` tira error de entrada en una cuenta sandbox en vez de dejar que la API falle con un 401 confuso.
 
-También podés cotizar sin crear una orden:
+### Verificación de webhooks
 
 ```ts
-const quote = await ramp.quote({ direction: "onramp", currency: "ARS", amount: 50000, spread: 0.02 });
-```
+app.post("/webhooks/mercadopago", express.raw({ type: "application/json" }), async (req, res) => {
+  try {
+    const result = await noa.handleWebhook({
+      body: req.body.toString("utf8"),
+      headers: req.headers,
+      url: req.originalUrl,
+    });
 
-## Offramp: recomprar USDC y pagar fiat
-
-```ts
-const order = await ramp.offramp({
-  provider: "mercadopago",
-  cryptoAmount: 100,               // USDC que te envía el usuario
-  currency: "ARS",
-  spread: 0.02,
-  destination: { email: "usuario@ejemplo.com" }, // destino del pago en Mercado Pago
-});
-
-// Mostrale al usuario tu wallet de tesorería; cuando llegue su USDC:
-await ramp.confirmCryptoReceived(order.id, { txId: "..." });
-// → el motor paga el fiat vía el proveedor automáticamente.
-// Si el proveedor no soporta payouts, emite "payout:required" para que lo
-// hagas a tu manera y luego llames ramp.confirmPayoutSent(order.id).
-```
-
-## Métodos de pago por región
-
-`MercadoPagoProvider` cubre AR, BR, MX, CL, CO, PE, UY (ARS, BRL, MXN, CLP, COP, PEN, UYU):
-
-| `method` | Qué obtenés |
-|---|---|
-| `"link"` | Link de pago de Checkout Pro (`order.charge.link`) |
-| `"qr"` (BRL) | QR PIX: string EMV (`order.charge.qr`) + PNG base64 (`order.charge.qrBase64`) |
-| `"qr"` (con `qrPos`) | QR dinámico in-store de Mercado Pago |
-| `"auto"` | El mejor método para la moneda (default) |
-
-Cualquier otro riel se puede enchufar con `createCustomProvider` (ver abajo) o implementando la interfaz `PaymentProvider` directamente.
-
-## Sandbox de Mercado Pago
-
-Pasá un access token `TEST-...` y el proveedor entra en modo sandbox automáticamente (o forzalo con `sandbox: true`): los links de pago usan `sandbox_init_point`, así que todo el flujo se puede probar con [usuarios y tarjetas de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro/additional-content/your-integrations/test/accounts) antes de salir a producción.
-
-```ts
-const mp = new MercadoPagoProvider({
-  accessToken: process.env.MP_TEST_ACCESS_TOKEN, // "TEST-..." → mp.sandbox === true
-  webhookSecret: process.env.MP_WEBHOOK_SECRET,
+    if (!result.ignored && result.payment?.status === "approved") {
+      await entregar(result.payment.reference); // hacelo idempotente — MP reintenta
+    }
+    res.sendStatus(200);
+  } catch (error) {
+    res.sendStatus(error instanceof WebhookSignatureError ? 401 : 500);
+  }
 });
 ```
 
-Para probar webhooks sin exponer una URL pública, generá una notificación firmada de un pago sandbox y pasásela directo al motor — ejercita el pipeline real (verificación de firma → parseo → re-consulta a la API → settlement):
+`handleWebhook` verifica el header `x-signature` (`ts=...,v1=...`, HMAC-SHA256 sobre `id:{id};request-id:{req};ts:{ts};`), parsea **los dos** formatos que manda Mercado Pago — Webhooks v2 (`data.id`) e IPN viejo (`topic=payment&id=...`, que es lo que realmente recibe un `notification_url` de Checkout Pro) —, resuelve `topic=merchant_order` hasta el pago que se concretó, y después **vuelve a traer ese pago de la API**. El cuerpo nunca decide el resultado.
+
+Configurá `webhookSecret` por cuenta. Sin él la verificación queda deshabilitada: está bien para probar local, nunca para producción.
+
+Para ejercitar todo el camino sin URL pública:
 
 ```ts
-const request = await mp.buildTestWebhook(paymentId); // firmado exactamente como lo haría Mercado Pago
-const result = await ramp.handleWebhook("mercadopago", request);
-// → { ok: true, outcome: "settled", orderId: "..." }
+const request = await noa.mercadopago!.buildTestWebhook(paymentId);
+await noa.handleWebhook(request);
 ```
 
-## Proveedores custom
-
-Convertí cualquier API de pagos en un proveedor completo — links de pago, QRs, normalización de estados y webhooks incluidos — sin implementar `PaymentProvider` a mano. Vos ponés las llamadas crudas a tu API; las respuestas se adaptan al formato Noa automáticamente:
+## Cómo saber si alguien pagó
 
 ```ts
-import { createCustomProvider } from "noa-pay";
+const state = await noa.findPayment(payment.reference); // null hasta que alguien pague
+state?.status; // "pending" | "approved" | "rejected" | "refunded" | "canceled" | "expired"
+```
+
+**Usá `findPayment(reference)`, no `getPayment(id)`, para checkouts hosteados.** El `id` de un cobro de Checkout Pro es un id de *preferencia*; el pago que finalmente hace el comprador tiene otro id, y `GET /v1/payments/<preferenceId>` siempre da 404 por más que haya pagado. Tu `reference` abarca los dos, y además resuelve el caso del comprador que reintenta tras un rechazo (gana el pago aprobado sobre los anteriores).
+
+`getPayment(id)` es la llamada correcta cuando ya tenés un id de pago real del proveedor — por ejemplo, de un webhook.
+
+El redirect de vuelta del checkout trae `?status=approved&payment_id=...`. Son parámetros de query: cualquiera los escribe. Preguntale a la API — ver [`examples/mercadopago/confirm-order-on-return.ts`](../examples/mercadopago/confirm-order-on-return.ts).
+
+## Cobrar en USDC
+
+`UsdcProvider` es un riel como cualquier otro: listás un precio en pesos, lo cotiza en USDC, le da al pagador una dirección más un memo, y lee la cadena para decir si la transferencia llegó.
+
+```ts
+import { NoaPay, UsdcProvider, CoinGeckoOracle } from "noa-pay";
+
+const noa = new NoaPay({
+  providers: [
+    new UsdcProvider({
+      address: "GA...TU_CUENTA_RECEPTORA", // tuya; esto nunca guarda una clave
+      oracle: new CoinGeckoOracle(),
+      spread: 0.01,
+      currencies: ["ARS", "BRL", "MXN"],
+    }),
+  ],
+});
+
+const payment = await noa.createPayment({ amount: 18000, currency: "ARS" });
+
+payment.deposit;  // { network: "stellar", asset: "USDC", accountNumber, reference, amount: "11.8935574" }
+payment.qr;       // web+stellar:pay?destination=…&amount=…&memo=… (SEP-0007)
+payment.qrImage;  // lo mismo, renderizado — cualquier wallet de Stellar lo escanea
+
+await noa.findPayment(payment.reference); // "pending" hasta que la transferencia llegue
+```
+
+**El memo es la referencia.** Los depósitos a una misma dirección se distinguen por memo, así que la `reference` del pago viaja como `MEMO_TEXT` de Stellar — que tiene un tope de **28 bytes**. Una referencia más larga se rechaza al crear el cobro en vez de truncarse en silencio en un memo que acreditaría el pago equivocado. La generada por defecto (`noa-<tiempo>-<random>`) entra.
+
+**Una transferencia solo cuenta cuando cubre lo cotizado.** Ese número en USDC queda congelado al crear el cobro, a un precio que después se movió, así que no se puede recalcular más tarde: una transferencia parcial queda `pending`, nunca `approved`. El provider recuerda lo que cotizó en memoria, suficiente para un proceso; conectá `expectedAmount` a donde hayas persistido el pago para que sobreviva a un reinicio:
+
+```ts
+new UsdcProvider({
+  address, oracle,
+  expectedAmount: async (reference) => (await db.pagos.find(reference))?.montoUsdc,
+});
+```
+
+Si le preguntás por una referencia que ni tu lookup ni su memoria conocen, **tira error** en vez de adivinar — decir `approved` con una expectativa desconocida aprobaría una transferencia de un centavo contra un pedido de 50.000 pesos.
+
+**Sin webhooks.** Una blockchain no te llama, así que `handleWebhook` devuelve `{ ignored: true }` para este riel en vez de un error de firma por una notificación que nunca iba a llegar. Consultá con `findPayment`.
+
+Por defecto es el USDC de Circle en mainnet sobre `https://horizon.stellar.org`; pasá `issuer`, `horizonUrl`, `assetCode`, `tolerance` (por defecto `0.01` USDC) o `maxPages` (cuánto se recorre hacia atrás el feed de pagos, por defecto 2 páginas de 200) para cambiar cualquiera de esas cosas. `CIRCLE_USDC_ISSUER` y `CIRCLE_USDC_ISSUER_TESTNET` están exportados.
+
+## Proveedores propios
+
+Enchufá cualquier procesador sin implementar toda la interfaz `PaymentProvider`. Vos escribís las llamadas; el adaptador normaliza el resto.
+
+```ts
+import { NoaPay, createCustomProvider } from "noa-pay";
 
 const acme = createCustomProvider({
   name: "acme",
   currencies: ["ARS"],
 
-  // Llamadas crudas a tu API — devolvé la respuesta tal cual.
-  createCharge: (req) => acmeApi.post("/charges", { amount: req.amount, ref: req.reference }),
-  getCharge: (id) => acmeApi.get(`/charges/${id}`),
-  createPayout: (req) => acmeApi.post("/payouts", req), // opcional
-
-  // Mapeá estados del proveedor a: pending | approved | rejected | refunded | canceled | expired.
-  // Hay una tabla de alias incorporada ("paid"/"succeeded" → approved, ...); los estados
-  // desconocidos resuelven a "pending" — nunca a una aprobación falsa.
-  statusMap: { ok_dale: "approved" },
-
-  // Webhooks: HMAC-SHA256 de fábrica, o traé tu propio verify/parse.
-  webhook: {
-    hmac: { secret: process.env.ACME_WEBHOOK_SECRET, header: "x-acme-signature" },
-    chargeIdPaths: ["data.id"], // dónde vive el id del pago (este es el default)
+  createCharge: async (request) => {
+    const response = await fetch("https://api.acme.test/charges", {
+      method: "POST",
+      headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        amount: request.amount,
+        currency: request.currency,
+        external_reference: request.reference,
+      }),
+    });
+    return response.json(); // crudo — el adaptador lo mapea
   },
+
+  getCharge: async (id) => (await fetch(`https://api.acme.test/charges/${id}`)).json(),
+
+  // Opcional pero recomendado: habilita `noa.findPayment(reference)` en este riel.
+  findChargeByReference: async (reference) =>
+    (await fetch(`https://api.acme.test/charges?ref=${reference}`)).json(),
+
+  statusMap: { liquidado: "approved" },
+  webhook: { hmac: { secret: process.env.ACME_SECRET!, header: "x-acme-signature" } },
 });
 
-const ramp = new NoaRamp({ providers: [acme], /* ... */ });
+const noa = new NoaPay({ providers: [acme] });
 ```
 
-Los campos comunes de respuesta (`checkout_url`, `init_point`, `payment_url`, `qr_code`, `qr_code_base64`, `transaction_amount`, `external_reference`, objetos anidados `data`/`payment`...) se auto-mapean. Para formatos raros, tomá control total con `adapt`:
+Tres capas de adaptación, de cero esfuerzo a control total:
 
-```ts
-createCustomProvider({
-  // ...
-  adapt: {
-    charge: (raw) => ({ id: raw.tx.id, link: raw.tx.hosted_page }),
-    chargeState: (raw) => ({ status: raw.tx.phase, amount: raw.tx.cents / 100 }),
-  },
-});
-```
+1. **Auto-mapeo** — `init_point`, `checkout_url`, `payment_url`, `qr_code`, `br_code`, `transaction_amount`, `external_reference`, `expires_at`… se toman solos, incluso desde anidados comunes (`data`, `payment`, `result`, `point_of_interaction.transaction_data`).
+2. **`statusMap`** — se mezcla sobre una tabla de alias grande ya incluida.
+3. **Hooks `adapt.*`** — mappers completos para formas raras; lo que devuelvan igual se normaliza y valida.
 
-Lo que devuelvan los adaptadores igual se normaliza y valida (un cobro sin link/QR/depósito falla rápido al crearse), así que `ramp.handleWebhook` y `order.charge.link` se comportan idéntico entre proveedores incorporados y custom.
+Un estado desconocido resuelve a `"pending"`, nunca a una aprobación falsa.
 
 ## Emitir tus propios webhooks
 
-Recibí notificaciones en tu(s) backend(s) cada vez que una orden avanza:
-
 ```ts
-const ramp = new NoaRamp({
-  // ...
+const noa = new NoaPay({
+  mercadopago: { accessToken: "...", sandbox: true },
   webhooks: {
-    endpoints: [{ url: "https://miapp.com/hooks/noa", secret: process.env.HOOK_SECRET }],
+    endpoints: [{ url: "https://miapp.com/hooks/noa", secret: "secreto", events: ["payment.approved"] }],
   },
 });
 ```
 
-Cada entrega va firmada (`x-noa-signature: t=...,v1=...`). Verificala al recibir:
+Cada pago que resuelve `handleWebhook` se reemite a tus endpoints como `payment.<status>`, firmado:
+
+```
+x-noa-signature: t={segundos_unix},v1={hmac_sha256_hex}
+```
+
+sobre `{t}.{rawBody}`, con reintentos y backoff exponencial. Del lado receptor:
 
 ```ts
 import { verifyNoaSignature } from "noa-pay";
@@ -223,100 +341,112 @@ import { verifyNoaSignature } from "noa-pay";
 const ok = await verifyNoaSignature(rawBody, req.get("x-noa-signature"), secret);
 ```
 
-Eventos: `order.created`, `payment.approved`, `payment.rejected`, `payment.mismatch`, `settlement.released`, `settlement.failed`, `payout.required`, `order.completed`.
+`WebhookEmitter` también sirve suelto para tus propios tipos de evento.
 
-## Persistencia
+## Cotizar un pago en cripto
 
-Por defecto las órdenes viven en memoria (bien para desarrollo). En producción, implementá la interfaz `OrderStore` (5 métodos) sobre tu base de datos y pasala como `store`.
+Para un catálogo listado en fiat que querés cobrar (o recibir) en USDC:
 
-## Modelo de seguridad
+```ts
+const quote = await noa.quoteCrypto({ amount: 5000, currency: "ARS", asset: "USDC", spread: 0.02 });
 
-- Nunca se confía en el cuerpo del webhook: el motor re-consulta el pago en la API del proveedor antes de liquidar.
-- El monto pagado debe coincidir con el cotizado (± `defaults.amountTolerance`).
-- Los webhooks duplicados son idempotentes — una orden se liquida una sola vez.
-- Si tu settlement falla, la orden queda en `"settling"`; reintentá con `ramp.retrySettlement(orderId)`.
+quote.rate;          // mid-market, de CoinGecko
+quote.effectiveRate; // rate * (1 + spread) — el margen es tuyo
+quote.cryptoAmount;  // lo que manda el pagador
+```
 
-## QR PIX standalone
+Pasá `cryptoAmount` en vez de `amount` para convertir al revés. Las cotizaciones se cachean un rato para que una ráfaga no pegue a la API en cada llamada, y la key es opcional.
 
-Generá y parseá BR Codes PIX (EMV "copia e cola") sin ninguna API:
+Esto es **solo precio**: sin wallet, sin cadena, sin transferencia. Qué hacés con `cryptoAmount` es tuyo.
+
+## QR PIX independientes
+
+Sin procesador, sin API key, sin backend:
 
 ```ts
 import { Pix } from "noa-pay";
 
 const qr = Pix.create({
-  pixKey: "cobros@miempresa.com.br",
+  pixKey: "pagos@miempresa.com.br",
   merchantName: "Mi Empresa",
   merchantCity: "Sao Paulo",
   amount: 99.9,
+  txid: "PEDIDO42",
 });
 
-await qr.toDataURL(); // PNG data URL para <img src>
-qr.toString();        // payload "copia e cola"
-Pix.parse("00020126..."); // decodificar + validar cualquier BR Code
+qr.toString();         // el payload "copia e cola"
+await qr.toDataURL();  // data URL PNG
+await qr.toSVG();      // SVG escalable
+await qr.toTerminal(); // escaneable desde la terminal
+
+Pix.validate(code); // chequeo de CRC16
+Pix.parse(code);    // decodifica clave, nombre, ciudad, monto, txid
+Pix.fromCode(code); // envuelve un payload que te dio un procesador, para renderizarlo
 ```
 
-## Cliente Etherfuse (API de ramp PIX/SPEI)
+## Kit de UI en React
 
-El paquete también incluye un cliente completo para la API de ramp de [Etherfuse](https://docs.etherfuse.com) (BRL·PIX y MXN·SPEI contra Solana, Stellar, Base, Polygon):
+```tsx
+import { ReceivePayment, PaymentMethodCard, CartItemRow, SummaryRow } from "noa-pay/react";
+import { paymentToDetailRows, paymentToQrProps } from "noa-pay/react/server";
+
+// Servidor: convertí respuestas del SDK en props planas.
+const rows = paymentToDetailRows(payment);
+
+// Cliente: pura presentación, sin red ni claves.
+<ReceivePayment amount="R$ 199,80" qr={{ src: payment.qrImage }} paymentLink={payment.link} rows={rows} />;
+```
+
+`noa-pay/react` es seguro en el cliente: los componentes toman props planas y no hacen llamadas de red. `noa-pay/react/server` tiene los mappers que convierten `Payment`, `PaymentState`, `Charge` y `CryptoQuote` en esas props, así las claves quedan en el servidor. Los colores salen de custom properties `--noa-*` (con fallbacks de modo claro), así que una página que defina overrides de modo oscuro re-tematiza todo el kit. Microcopy en inglés, español y portugués vía `locale`.
+
+## Modelo de seguridad
+
+- **El cuerpo de un webhook es un aviso, nunca la verdad.** `handleWebhook` verifica la firma y después vuelve a traer el pago de la API del proveedor, y reporta *eso*.
+- **Una firma inválida tira error.** `handleWebhook` lanza `WebhookSignatureError` en vez de devolver un campo falsy que podrías olvidarte de mirar. Pasá `{ throwOnInvalid: false }` si preferís manejarlo como resultado.
+- **Nada se adivina.** ¿Más de un riel configurado y ninguno nombrado? Error. ¿Una moneda que el riel no soporta? Error, antes de mandar el request. ¿Un estado desconocido del proveedor? `"pending"` — nunca una aprobación falsa.
+- **Sandbox es explícito**, nunca inferido de un prefijo de token que no distingue una cosa de la otra.
+- **Sin claves en el navegador.** El kit de React es presentacional; los mappers que tocan tipos del SDK viven detrás de `noa-pay/react/server`.
+
+## Identificadores estándar
 
 ```ts
-import { EtherfuseClient } from "noa-pay";
+import { FiatCurrency, Country, Asset, PaymentStatuses } from "noa-pay";
 
-const client = new EtherfuseClient({ apiKey: process.env.ETHERFUSE_API_KEY, environment: "sandbox" });
+FiatCurrency.ARS; // "ARS"  — los siete mercados de Mercado Pago
+Country.BR;       // "BR"
+Asset.USDC;       // "USDC" — solo para quoteCrypto
+PaymentStatuses.Approved; // "approved"
 ```
 
-La verificación de webhooks de Etherfuse (solo Node) vive en el subpath `noa-pay/webhooks`. Mirá la carpeta [examples](../examples) para flujos completos.
+Cada uno es un objeto const congelado **y**, con el mismo nombre, un tipo unión de sus valores — así `FiatCurrency` sirve como namespace (`FiatCurrency.ARS`) y como anotación de tipo (`currency: FiatCurrency`). En runtime son strings comunes, así que un `"ARS"` crudo sigue andando; esto solo agrega una puerta tipada donde un typo pasa a ser error de compilación en vez de un 400.
 
-## Cliente Koywe (ARS/CLP/MXN/COP/PEN/BRL ↔ USDC en Stellar)
+Un proveedor propio puede aceptar cualquier otro código — `currencies: []` significa sin restricción.
 
-Cliente sin dependencias para la API de ramp de [Koywe](https://docs-crypto.koywe.com). A diferencia de los `PaymentProvider` de arriba (que solo cobran fiat — la pata cripto es tu propio `settlement`), Koywe entrega USDC directamente a una dirección de Stellar como parte de la orden, así que se expone como cliente standalone, igual que `EtherfuseClient`:
+## Errores
 
-```ts
-import { KoyweClient } from "noa-pay";
+Todo hereda de `NoaError`:
 
-const koywe = new KoyweClient({
-  clientId: process.env.KOYWE_CLIENT_ID,
-  secret: process.env.KOYWE_SECRET,
-  baseUrl: process.env.KOYWE_BASE_URL, // https://api-sandbox.koywe.com en sandbox
-  usdcIssuer: process.env.PUBLIC_USDC_ISSUER,
-});
+| Error | Cuándo |
+|---|---|
+| `ProviderError` | Falló una llamada a la API de un proveedor (trae `provider`, `status`, `body`) |
+| `WebhookSignatureError` | Un webhook entrante no pasó la verificación |
+| `OracleError` | El oráculo no pudo producir un precio |
+| `PixError` | No se pudo armar o parsear un payload PIX |
+| `NoaError` | Errores de configuración y uso (sin proveedor, riel ambiguo, monto inválido…) |
 
-// Onramp: ARS -> USDC en Stellar
-const providers = await koywe.getPaymentProviders("ARS"); // WIREAR (CVU), QRI-AR (QR)...
-providers[0].deposit?.cvu; // WIREAR: CVU/alias — estático por método de pago, se lee antes de crear la orden
-const quote = await koywe.getQuote({ ramp: "onramp", fiatCurrency: "ARS", amount: "10000", paymentMethodId: providers[0].id });
-const order = await koywe.createOnRampOrder({ quoteId: quote.id, stellarAddress: "DIRECCION_STELLAR_DEL_USUARIO" });
+## Scripts
 
-order.interactiveUrl;    // URL de checkout/estado, devuelta para cualquier rail (WIREAR, QRI, Khipu...)
-
-// Offramp: el usuario envía USDC a la dirección de depósito de la cuenta:
-const depositAddress = await koywe.getClientAddress();
-```
-
-Las direcciones de Stellar se validan localmente (`StrKey` implementado desde cero — sin depender de `@stellar/stellar-sdk`) antes de llegar a la API. Consultá órdenes con `koywe.getOrder(id)` (o `getOrderByExternalId` tras un redirect hosteado); el KYC delegado vive en `createAccount` + `checkAccount`.
-
-## SEP-1 / SEP-10 / SEP-24 — cualquier anchor compatible con SEP
-
-Funciones componibles, agnósticas de framework, para las Stellar Ecosystem Proposals que cubren descubrimiento → autenticación → el flujo hosteado de depósito/retiro. No están atadas a Koywe ni a Etherfuse — apuntalas al dominio de cualquier anchor (un [test anchor](https://testanchor.stellar.org) de referencia, u otro):
-
-```ts
-import { fetchStellarToml, authenticateSep10, startDeposit, getSep24Transaction } from "noa-pay";
-
-const toml = await fetchStellarToml("testanchor.stellar.org"); // SEP-1: descubrimiento
-
-// SEP-10: la librería nunca toca claves privadas — traés tu propio signer.
-const jwt = await authenticateSep10({
-  webAuthEndpoint: toml.WEB_AUTH_ENDPOINT,
-  account: "DIRECCION_STELLAR_DEL_USUARIO",
-  sign: (challengeXdr, networkPassphrase) => miWallet.signTransaction(challengeXdr, networkPassphrase),
-});
-
-// SEP-24: iniciás el depósito, abrís `url` para el KYC/monto hosteado, y consultás el estado.
-const { url, id } = await startDeposit({ transferServer: toml.TRANSFER_SERVER_SEP0024, jwt, assetCode: "USDC", account: "DIRECCION_STELLAR_DEL_USUARIO" });
-const tx = await getSep24Transaction({ transferServer: toml.TRANSFER_SERVER_SEP0024, jwt, id });
-```
-
-`startWithdraw` es el espejo de `startDeposit` para la dirección Stellar → fiat. Esto cubre SEP-1/10/24 (descubrimiento, auth y el flujo interactivo que usan la mayoría de anchors y wallets) — SEP-6/12/31/38 (transferencias programáticas, KYC dedicado, pagos fiat directos y cotizaciones) todavía no están implementados.
+| Script | Qué hace |
+|---|---|
+| `npm run build` | Build ESM + CJS + tipos con tsup |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm test` | Corre los tests |
+| `npm run quickstart` | El script de inicio rápido |
+| `npm run demo:ui` | Demo de checkout en `:4000` (simulador por defecto) |
+| `npm run demo:ui:prod` | Demo de checkout en `:4001`, contra `.env.production` |
+| `npm run demo:link` / `demo:pix` | Los rieles de Mercado Pago, por separado |
+| `npm run demo:webhook` | Ejemplo de servidor de webhooks |
+| `npm run demo:return` | Ejemplo de confirmación al volver del checkout |
 
 ## Licencia
 

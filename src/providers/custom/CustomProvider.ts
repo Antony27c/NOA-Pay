@@ -1,7 +1,7 @@
 /**
  * Custom payment provider factory.
  *
- * Plug ANY payment rail into the engine without implementing the full
+ * Plug ANY processor into `NoaPay` without implementing the full
  * `PaymentProvider` interface by hand: you supply the raw API calls, and the
  * `CustomProvider` adapts every response to the normalized Noa format —
  * so payment links, QRs, statuses and webhooks always behave exactly like
@@ -20,9 +20,9 @@
  *
  * Webhooks work out of the box too: verification via a custom function or a
  * built-in HMAC-SHA256 check, and parsing via dot-paths (or a custom
- * parser). The engine never trusts the webhook body — it re-fetches the
- * charge with your `getCharge` — so a custom provider gets the same safety
- * model as the built-in ones.
+ * parser). `NoaPay.handleWebhook` never trusts the webhook body — it
+ * re-fetches the charge with your `getCharge` — so a custom provider gets
+ * the same safety model as the built-in ones.
  */
 
 import { ProviderError } from "@/core/errors";
@@ -88,7 +88,7 @@ export interface CustomAdapters {
 }
 
 export interface CustomProviderConfig {
-  /** Unique name used to select the provider on each order. */
+  /** Unique name used to select the provider on each payment. */
   name: string;
   /** ISO 3166-1 alpha-2 country codes. Default: [] (no restriction). */
   regions?: readonly string[];
@@ -99,7 +99,13 @@ export interface CustomProviderConfig {
   createCharge: (request: CreateChargeRequest) => Promise<unknown>;
   /** Call your API for the trusted state of a charge. Return the raw response. */
   getCharge: (chargeId: string) => Promise<unknown>;
-  /** Optional payout rail (offramp). Return the raw response. */
+  /**
+   * Look a payment up by the `reference` it was created with, for rails
+   * whose charge id isn't a payment id. Return the raw response, or `null`
+   * when nobody has paid yet. Powers `NoaPay.findPayment`.
+   */
+  findChargeByReference?: (reference: string) => Promise<unknown>;
+  /** Optional payout rail. Return the raw response. */
   createPayout?: (request: CreatePayoutRequest) => Promise<unknown>;
 
   /** Response mappers for unusual API shapes. */
@@ -209,7 +215,22 @@ export class CustomProvider implements PaymentProvider {
     for (const [key, value] of Object.entries(config.statusMap ?? {})) {
       this.#statusMap[key.toLowerCase()] = value;
     }
+    // Assigned only when configured, so `"findChargeByReference" in provider`
+    // stays an honest answer to "can this rail search by reference?" — a
+    // method that always exists and always throws would make `NoaPay.
+    // findPayment` fail at call time instead of being reported as unsupported.
+    if (config.findChargeByReference) {
+      this.findChargeByReference = async (reference: string): Promise<ChargeState | null> => {
+        const raw = await config.findChargeByReference!(reference);
+        if (raw === null || raw === undefined) return null;
+        const adapted = config.adapt?.chargeState?.(raw, reference) ?? {};
+        return this.#normalizeChargeState(raw, adapted, reference);
+      };
+    }
   }
+
+  /** Present only when `findChargeByReference` was configured — see {@link CustomProviderConfig.findChargeByReference}. */
+  findChargeByReference?: (reference: string) => Promise<ChargeState | null>;
 
   // -------------------------------------------------------------------------
   // Charges

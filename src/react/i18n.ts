@@ -78,26 +78,6 @@ const en = {
   orderSummary: "Order summary",
   termsNotice: "By continuing, I agree to the Terms & Conditions and Privacy Policy",
 
-  // ConfirmSend
-  confirmSend: "Confirm Send",
-  walletAddress: "Wallet address",
-  network: "Network",
-  transactionFee: "Transaction fee",
-  freeFee: "Free $0.00",
-  sendRole: "Send",
-  receiveRole: "Receive",
-  fromYou: "From you",
-  toPrefix: "To",
-
-  // SelectWithdrawMethod
-  selectMethod: "Select Method",
-  cashPayment: "Cash Payment",
-  cryptoPayment: "Crypto Payment",
-
-  // SendSuccessful
-  sendSuccessful: "Send Successful",
-  sendSuccessMessage: "Your payment has been sent successfully and the transaction is now complete.",
-
   // ReceivePayment
   scanToPay: "Scan to pay",
   continueFromPhone: "Continue from your phone",
@@ -170,23 +150,6 @@ const es: Record<keyof typeof en, string> = {
   orderSummary: "Resumen del pedido",
   termsNotice: "Al continuar, aceptás los Términos y Condiciones y la Política de Privacidad",
 
-  confirmSend: "Confirmar envío",
-  walletAddress: "Dirección de billetera",
-  network: "Red",
-  transactionFee: "Comisión de transacción",
-  freeFee: "Gratis $0.00",
-  sendRole: "Enviás",
-  receiveRole: "Recibe",
-  fromYou: "De vos",
-  toPrefix: "A",
-
-  selectMethod: "Elegir método",
-  cashPayment: "Pago en efectivo",
-  cryptoPayment: "Pago en cripto",
-
-  sendSuccessful: "Envío exitoso",
-  sendSuccessMessage: "Tu pago se envió correctamente y la transacción ya está completa.",
-
   scanToPay: "Escaneá para pagar",
   continueFromPhone: "Continuá desde tu teléfono",
   openPaymentLink: "Abrir link de pago",
@@ -256,23 +219,6 @@ const pt: Record<keyof typeof en, string> = {
   yourCart: "Seu carrinho",
   orderSummary: "Resumo do pedido",
   termsNotice: "Ao continuar, você concorda com os Termos e Condições e a Política de Privacidade",
-
-  confirmSend: "Confirmar envio",
-  walletAddress: "Endereço da carteira",
-  network: "Rede",
-  transactionFee: "Taxa de transação",
-  freeFee: "Grátis $0,00",
-  sendRole: "Envia",
-  receiveRole: "Recebe",
-  fromYou: "De você",
-  toPrefix: "Para",
-
-  selectMethod: "Selecionar método",
-  cashPayment: "Pagamento em dinheiro",
-  cryptoPayment: "Pagamento em cripto",
-
-  sendSuccessful: "Envio concluído",
-  sendSuccessMessage: "Seu pagamento foi enviado com sucesso e a transação já está completa.",
 
   scanToPay: "Escaneie para pagar",
   continueFromPhone: "Continue pelo seu celular",
