@@ -110,6 +110,23 @@ export interface MercadoPagoAccountCredentials {
   /** In-store QR config (collector + POS) for this account. */
   qrPos?: { collectorId: string; posId: string };
   /**
+   * Cap on the instalment plans this account's hosted checkout offers
+   * ("hasta N cuotas").
+   *
+   * OMIT IT to offer everything — that's the default, and it's Mercado
+   * Pago's own maximum for the account, so it tracks whatever the merchant
+   * has negotiated instead of freezing a number here. Set it only to offer
+   * FEWER: `maxInstallments: 1` is how you say "one payment, no plans".
+   *
+   * There is no matching option for payment TYPES because the preference
+   * excludes none — see {@link MercadoPagoProvider.createPaymentLink}. Pass
+   * `providerOptions.payment_methods` on a charge to exclude something for
+   * one charge only.
+   */
+  maxInstallments?: number;
+  /** Instalment count the checkout preselects. Mercado Pago decides when omitted. */
+  defaultInstallments?: number;
+  /**
    * API base URL for this account specifically — Mercado Pago itself uses
    * the same URL for sandbox and production (the `accessToken` alone
    * decides the mode), but this lets you route an account through your own
@@ -200,6 +217,8 @@ export class MercadoPagoProvider implements PaymentProvider {
           notificationUrl: options.notificationUrl,
           defaultPayerEmail: options.defaultPayerEmail,
           qrPos: options.qrPos,
+          maxInstallments: options.maxInstallments,
+          defaultInstallments: options.defaultInstallments,
           baseUrl: options.baseUrl,
         },
         this.baseUrl,
@@ -270,6 +289,12 @@ export class MercadoPagoProvider implements PaymentProvider {
    * every market this provider supports, and is the method to use for
    * sandbox/test-credential runs — unlike {@link createPixCharge}, Mercado
    * Pago serves this one on test accounts too.
+   *
+   * The preference EXCLUDES NOTHING: every payment method and type the
+   * merchant account is enabled for is offered, instalments included. Cap
+   * the plans with {@link MercadoPagoAccountCredentials.maxInstallments},
+   * or exclude something for a single charge with
+   * `providerOptions.payment_methods`.
    */
   async createPaymentLink(request: MercadoPagoPaymentLinkRequest): Promise<Charge> {
     const account = this.#accountFor(request.currency);
@@ -305,6 +330,23 @@ export class MercadoPagoProvider implements PaymentProvider {
         },
       ],
       external_reference: request.reference,
+      /**
+       * Every method the account is enabled for, instalments included.
+       *
+       * Sent explicitly rather than left off. Mercado Pago's default happens
+       * to agree today, but "this checkout excludes nothing" is a decision
+       * about the integration — the payer picks card, account money, cash
+       * coupon or bank transfer, and picks their own plan — and a default is
+       * a decision nobody made. `installments` is pinned only when the
+       * account asked for a cap; otherwise it stays Mercado Pago's maximum
+       * for that merchant, which tracks what they actually negotiated.
+       */
+      payment_methods: {
+        excluded_payment_methods: [],
+        excluded_payment_types: [],
+        ...(account.maxInstallments ? { installments: account.maxInstallments } : {}),
+        ...(account.defaultInstallments ? { default_installments: account.defaultInstallments } : {}),
+      },
       ...(account.notificationUrl ? { notification_url: account.notificationUrl } : {}),
       ...(request.expiresInMinutes
         ? {

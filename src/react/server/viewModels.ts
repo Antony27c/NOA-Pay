@@ -14,6 +14,7 @@ import type { Charge, CryptoQuote, DepositInstructions, PaymentStatus } from "@/
 import type { SummaryRowProps } from "../primitives/SummaryRow";
 import type { DetailRowProps } from "../primitives/DetailRow";
 import type { QRCodeProps } from "../primitives/QRCode";
+import { t, type Locale, type TranslationKey } from "../i18n";
 import { renderQrDataUrl } from "./qr";
 
 /**
@@ -46,6 +47,51 @@ export function formatFiat(amount: number, currency: string): string {
   }
 }
 
+/** A payment's status in the reader's language: `"pending"` → "Pendiente". */
+export function statusLabel(status: string, locale?: Locale): string {
+  const key = STATUS_LABEL_KEY[status as PaymentStatus];
+  return key ? t(locale, key) : titleCase(status);
+}
+
+const STATUS_LABEL_KEY: Record<PaymentStatus, TranslationKey> = {
+  pending: "statusPending",
+  approved: "statusApproved",
+  rejected: "statusRejected",
+  refunded: "statusRefunded",
+  canceled: "statusCanceled",
+  expired: "statusExpired",
+};
+
+const METHOD_LABEL_KEY: Record<string, TranslationKey> = {
+  link: "paymentMethodLink",
+  qr: "paymentMethodQr",
+  transfer: "paymentMethodTransfer",
+};
+
+/** `mercadopago-br` → `Mercadopago Br`. The last resort — see `providerLabel`. */
+function titleCase(value: string): string {
+  return value
+    .replace(/[-_]+/g, " ")
+    .split(" ")
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+export interface PaymentDetailRowOptions {
+  /** Language for the labels, the status, the method and the dates. Default: `"en"`. */
+  locale?: Locale;
+  /**
+   * The rail's name AS THE PAYER KNOWS IT — `"mercadopago-br"` is a config
+   * key, not a brand, and "Mercadopago Br" (the default title-casing) is
+   * nobody's product. Whoever registered the rail is the only one who knows
+   * it's "Mercado Pago Brasil", so pass that mapping in.
+   */
+  providerLabel?: (name: string) => string;
+  /** Word for the copy buttons' tooltip. Default: the `locale`'s. */
+  copyLabel?: string;
+}
+
 /**
  * Transaction-detail rows for a payment: reference, provider, method,
  * status, dates.
@@ -54,24 +100,38 @@ export function formatFiat(amount: number, currency: string): string {
  * means anything on both sides — it's what you match a webhook against, and
  * what support will ask the payer for. The provider id is included too, but
  * it only exists on the rail.
+ *
+ * Every LABEL and every enum VALUE goes through the kit's dictionary, so a
+ * Spanish screen doesn't end with a table of English words: a payer reading
+ * "Estado" expects "Pendiente" under it, not "pending". Ids, references and
+ * amounts are data and are never translated or re-cased.
  */
-export function paymentToDetailRows(payment: Payment | PaymentState): DetailRowProps[] {
+export function paymentToDetailRows(
+  payment: Payment | PaymentState,
+  options: PaymentDetailRowOptions = {},
+): DetailRowProps[] {
+  const { locale, providerLabel } = options;
+  const copyLabel = options.copyLabel ?? t(locale, "copy");
+  const dateLocale = locale ?? "en";
+
   const rows: DetailRowProps[] = [];
-  if (payment.reference) rows.push({ label: "Reference", value: payment.reference, copyable: true });
-  rows.push({ label: "Payment ID", value: payment.id, copyable: true });
-  rows.push({ label: "Provider", value: payment.provider, capitalize: true });
+  if (payment.reference) rows.push({ label: t(locale, "rowReference"), value: payment.reference, copyable: true, copyLabel });
+  rows.push({ label: t(locale, "rowPaymentId"), value: payment.id, copyable: true, copyLabel });
+  rows.push({ label: t(locale, "rowProvider"), value: providerLabel?.(payment.provider) ?? titleCase(payment.provider) });
   rows.push({
-    label: "Status",
-    value: payment.status,
+    label: t(locale, "rowStatus"),
+    value: statusLabel(payment.status, locale),
     valueColor: statusColor(payment.status),
-    capitalize: true,
   });
-  if ("method" in payment && payment.method) rows.push({ label: "Method", value: payment.method, capitalize: true });
+  if ("method" in payment && payment.method) {
+    const key = METHOD_LABEL_KEY[payment.method];
+    rows.push({ label: t(locale, "rowMethod"), value: key ? t(locale, key) : titleCase(payment.method) });
+  }
   if ("expiresAt" in payment && payment.expiresAt) {
-    rows.push({ label: "Expires", value: new Date(payment.expiresAt).toLocaleString() });
+    rows.push({ label: t(locale, "rowExpires"), value: new Date(payment.expiresAt).toLocaleString(dateLocale) });
   }
   if ("createdAt" in payment && payment.createdAt) {
-    rows.push({ label: "Created", value: new Date(payment.createdAt).toLocaleString() });
+    rows.push({ label: t(locale, "rowCreated"), value: new Date(payment.createdAt).toLocaleString(dateLocale) });
   }
   return rows;
 }
@@ -118,12 +178,17 @@ export function cryptoQuoteToSummaryRows(quote: CryptoQuote): SummaryRowProps[] 
 }
 
 /** Copyable rows for a transfer-style charge's bank details. */
-export function depositToDetailRows(deposit: DepositInstructions): DetailRowProps[] {
+export function depositToDetailRows(
+  deposit: DepositInstructions,
+  options: Pick<PaymentDetailRowOptions, "locale" | "copyLabel"> = {},
+): DetailRowProps[] {
+  const { locale } = options;
+  const copyLabel = options.copyLabel ?? t(locale, "copy");
   const rows: DetailRowProps[] = [];
-  if (deposit.bankName) rows.push({ label: "Bank", value: deposit.bankName });
-  if (deposit.accountNumber) rows.push({ label: "Account", value: deposit.accountNumber, copyable: true });
-  if (deposit.alias) rows.push({ label: "Alias", value: deposit.alias, copyable: true });
-  if (deposit.reference) rows.push({ label: "Reference", value: deposit.reference, copyable: true });
+  if (deposit.bankName) rows.push({ label: t(locale, "rowBank"), value: deposit.bankName });
+  if (deposit.accountNumber) rows.push({ label: t(locale, "rowAccount"), value: deposit.accountNumber, copyable: true, copyLabel });
+  if (deposit.alias) rows.push({ label: t(locale, "rowAlias"), value: deposit.alias, copyable: true, copyLabel });
+  if (deposit.reference) rows.push({ label: t(locale, "rowReference"), value: deposit.reference, copyable: true, copyLabel });
   return rows;
 }
 

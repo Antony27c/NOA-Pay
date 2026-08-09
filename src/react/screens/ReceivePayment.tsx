@@ -56,6 +56,13 @@ export interface ReceivePaymentProps {
   paymentLinkLockMs?: number;
   /** Extra detail rows below the QR — order id, expiry, method... */
   rows?: DetailRowProps[];
+  /**
+   * Let every row show as much of its value as the column is wide (see
+   * {@link DetailRowProps.fit}) instead of middle-truncating long ids.
+   * Worth turning on with `layout="split"`, where the value column is a
+   * desktop width rather than a phone's.
+   */
+  fitValues?: boolean;
   onCopyCode?: () => void;
   copyLabel?: string;
   locale?: Locale;
@@ -69,8 +76,7 @@ export interface ReceivePaymentProps {
  * attach anything.
  */
 const RECEIVE_CSS = `
-.noa-receive-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,330px);gap:clamp(20px,3vw,36px);align-items:start}
-.noa-receive-split .noa-receive__qr{justify-self:center}
+.noa-receive-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,330px);gap:clamp(20px,3vw,36px);align-items:stretch}
 @media (max-width:760px){
   .noa-receive-split{grid-template-columns:minmax(0,1fr);gap:22px}
   .noa-receive-split .noa-receive__info{text-align:center}
@@ -96,6 +102,7 @@ export function ReceivePayment({
   paymentLinkOpenedLabel = t(locale, "paymentLinkOpened"),
   paymentLinkLockMs = 30_000,
   rows,
+  fitValues = false,
   onCopyCode,
   copyLabel = t(locale, "copyCode"),
 }: ReceivePaymentProps) {
@@ -178,13 +185,26 @@ export function ReceivePayment({
   const detailRows = rows?.length ? (
     <div style={{ marginTop: 20, paddingTop: 12, borderTop: "1px dashed var(--noa-border, #E5E7EB)" }}>
       {rows.map((row, i) => (
-        <DetailRow key={i} {...row} />
+        <DetailRow key={i} fit={fitValues} {...row} />
       ))}
     </div>
   ) : null;
 
+  // In the split layout the QR is its own column, so it centres inside it —
+  // both across (`alignItems`) and down (`justifyContent`, against the
+  // taller details column beside it) rather than hanging off the top edge.
   const qrBlock = effectiveQr ? (
-    <div className="noa-receive__qr" style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: split ? 0 : 20 }}>
+    <div
+      className="noa-receive__qr"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        height: split ? "100%" : undefined,
+        marginTop: split ? 0 : 20,
+      }}
+    >
       <div style={{ background: "#fff", border: "1px solid var(--noa-border, #E5E7EB)", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16 }}>
         <QRCode {...effectiveQr} size={split ? 240 : 220} />
       </div>

@@ -57,10 +57,25 @@ import type {
   WebhookNotification,
 } from "@/core/types";
 
-/** Circle's USDC issuer on Stellar mainnet. */
+/** Circle's USDC issuer on Stellar mainnet (`home_domain: circle.com`). */
 export const CIRCLE_USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
-/** Circle's USDC issuer on Stellar testnet. */
-export const CIRCLE_USDC_ISSUER_TESTNET = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+/**
+ * The USDC issuer on Stellar TESTNET.
+ *
+ * It publishes itself as CENTRE, not Circle — the account's on-chain
+ * `home_domain` is `centre.io`, the consortium that originally issued USDC
+ * before Circle absorbed it. Mainnet and testnet USDC are therefore issued
+ * under different names as well as different keys, which is worth knowing
+ * before you go looking for a "Circle testnet issuer" that doesn't exist
+ * under that name.
+ */
+export const CENTRE_USDC_ISSUER_TESTNET = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+/**
+ * @deprecated Misnamed — this issuer is CENTRE's, not Circle's (see
+ * {@link CENTRE_USDC_ISSUER_TESTNET}, which this now aliases). Kept so the
+ * old name keeps resolving.
+ */
+export const CIRCLE_USDC_ISSUER_TESTNET = CENTRE_USDC_ISSUER_TESTNET;
 
 const HORIZON_MAINNET = "https://horizon.stellar.org";
 /** Stellar `MEMO_TEXT` is capped at 28 bytes — the hard limit on a payment reference here. */

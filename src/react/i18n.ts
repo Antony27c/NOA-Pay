@@ -85,6 +85,30 @@ const en = {
   /** Shown on the payment-link button once it has been opened, while the checkout is still outstanding. */
   paymentLinkOpened: "Payment in process…",
   copyCode: "Copy code",
+  copy: "Copy",
+
+  // paymentToDetailRows — the transaction sheet under a payment
+  rowReference: "Reference",
+  rowPaymentId: "Payment ID",
+  rowProvider: "Provider",
+  rowStatus: "Status",
+  rowMethod: "Method",
+  rowBank: "Bank",
+  rowAccount: "Account",
+  rowAlias: "Alias",
+  rowExpires: "Expires",
+  rowCreated: "Created",
+
+  statusPending: "Pending",
+  statusApproved: "Approved",
+  statusRejected: "Rejected",
+  statusRefunded: "Refunded",
+  statusCanceled: "Canceled",
+  statusExpired: "Expired",
+
+  paymentMethodLink: "Payment link",
+  paymentMethodQr: "QR code",
+  paymentMethodTransfer: "Transfer",
 };
 
 const es: Record<keyof typeof en, string> = {
@@ -155,6 +179,29 @@ const es: Record<keyof typeof en, string> = {
   openPaymentLink: "Abrir link de pago",
   paymentLinkOpened: "Pago en proceso…",
   copyCode: "Copiar código",
+  copy: "Copiar",
+
+  rowReference: "Referencia",
+  rowPaymentId: "ID del pago",
+  rowProvider: "Medio de pago",
+  rowStatus: "Estado",
+  rowMethod: "Método",
+  rowBank: "Banco",
+  rowAccount: "Cuenta",
+  rowAlias: "Alias",
+  rowExpires: "Vence",
+  rowCreated: "Creado",
+
+  statusPending: "Pendiente",
+  statusApproved: "Aprobado",
+  statusRejected: "Rechazado",
+  statusRefunded: "Reembolsado",
+  statusCanceled: "Cancelado",
+  statusExpired: "Vencido",
+
+  paymentMethodLink: "Link de pago",
+  paymentMethodQr: "Código QR",
+  paymentMethodTransfer: "Transferencia",
 };
 
 const pt: Record<keyof typeof en, string> = {
@@ -225,6 +272,29 @@ const pt: Record<keyof typeof en, string> = {
   openPaymentLink: "Abrir link de pagamento",
   paymentLinkOpened: "Pagamento em andamento…",
   copyCode: "Copiar código",
+  copy: "Copiar",
+
+  rowReference: "Referência",
+  rowPaymentId: "ID do pagamento",
+  rowProvider: "Meio de pagamento",
+  rowStatus: "Status",
+  rowMethod: "Método",
+  rowBank: "Banco",
+  rowAccount: "Conta",
+  rowAlias: "Alias",
+  rowExpires: "Expira",
+  rowCreated: "Criado",
+
+  statusPending: "Pendente",
+  statusApproved: "Aprovado",
+  statusRejected: "Recusado",
+  statusRefunded: "Estornado",
+  statusCanceled: "Cancelado",
+  statusExpired: "Expirado",
+
+  paymentMethodLink: "Link de pagamento",
+  paymentMethodQr: "Código QR",
+  paymentMethodTransfer: "Transferência",
 };
 
 export const DICTIONARIES = { en, es, pt } satisfies Record<Locale, Record<string, string>>;

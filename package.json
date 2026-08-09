@@ -79,6 +79,8 @@
     "demo:pix": "tsx examples/mercadopago/pix.ts",
     "demo:webhook": "tsx examples/mercadopago/webhook-server.ts",
     "demo:return": "tsx examples/mercadopago/confirm-order-on-return.ts",
+    "demo:usdc:setup": "tsx examples/stellar/setup-testnet.ts --env=test",
+    "demo:usdc:pay": "tsx examples/stellar/pay-testnet.ts",
     "demo:ui": "tsx examples/mercadopago/demo-ui.tsx --env=test",
     "demo:ui:prod": "tsx examples/mercadopago/demo-ui.tsx --env=production",
     "prepublishOnly": "npm run typecheck && npm run build && npm run test"
@@ -99,6 +101,7 @@
     }
   },
   "devDependencies": {
+    "@stellar/stellar-sdk": "^16.2.0",
     "@types/node": "^22.20.1",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^18.3.12",

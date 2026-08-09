@@ -67,12 +67,11 @@ import {
   UsdcProvider,
   createCustomProvider,
   CIRCLE_USDC_ISSUER,
-  CIRCLE_USDC_ISSUER_TESTNET,
+  CENTRE_USDC_ISSUER_TESTNET,
   CoinGeckoOracle,
   FiatCurrency,
   Country,
   WebhookSignatureError,
-  type CryptoQuote,
   type Payment,
   type PaymentState,
   type PaymentProvider,
@@ -199,6 +198,10 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     canceled: "Payment canceled",
     refunded: "Payment refunded",
     paymentCode: "Payment code",
+    sendExactly: "Send exactly",
+    toAddress: "To address",
+    memoRequired: "Memo (required)",
+    networkLabel: "Network",
     scanTitle: "Scan to pay",
     sendUsdcTitle: "Send USDC",
     startOver: "‹ Start over",
@@ -213,7 +216,6 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     quoting: "updating…",
     copy: "Copy",
     copied: "Copied",
-    memoWarning: "Include the memo. Without it the transfer can't be matched to this payment.",
     noProviders: "No payment rail is configured in this run.",
   },
   es: {
@@ -276,6 +278,10 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     canceled: "Pago cancelado",
     refunded: "Pago reembolsado",
     paymentCode: "Código de pago",
+    sendExactly: "Enviá exactamente",
+    toAddress: "A la dirección",
+    memoRequired: "Memo (obligatorio)",
+    networkLabel: "Red",
     scanTitle: "Escaneá para pagar",
     sendUsdcTitle: "Enviá los USDC",
     startOver: "‹ Empezar de nuevo",
@@ -290,7 +296,6 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     quoting: "actualizando…",
     copy: "Copiar",
     copied: "Copiado",
-    memoWarning: "Incluí el memo. Sin él la transferencia no se puede asociar a este cobro.",
     noProviders: "No hay ningún medio de cobro configurado en esta corrida.",
   },
   pt: {
@@ -351,6 +356,10 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     canceled: "Pagamento cancelado",
     refunded: "Pagamento estornado",
     paymentCode: "Código de pagamento",
+    sendExactly: "Envie exatamente",
+    toAddress: "Para o endereço",
+    memoRequired: "Memo (obrigatório)",
+    networkLabel: "Rede",
     scanTitle: "Escaneie para pagar",
     sendUsdcTitle: "Envie os USDC",
     startOver: "‹ Começar de novo",
@@ -365,7 +374,6 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     quoting: "atualizando…",
     copy: "Copiar",
     copied: "Copiado",
-    memoWarning: "Inclua o memo. Sem ele a transferência não pode ser associada a esta cobrança.",
     noProviders: "Nenhum trilho de cobrança configurado nesta execução.",
   },
 };
@@ -395,22 +403,37 @@ const priceIn = (currency: string, share: number): number => {
   return currency === FiatCurrency.ARS ? Math.round(value / 50) * 50 : Math.round(value * 100) / 100;
 };
 
+/**
+ * The two cart lines, with a thumbnail each.
+ *
+ * The artwork is DRAWN (`examples/assets/*.svg`, served from
+ * `/assets/product/`) rather than photographed: a demo that ships its own
+ * vectors has no image licence to track, no remote host to go down mid
+ * presentation, and stays sharp at whatever size the row is. They're
+ * placeholders standing in for a real catalogue's photos — which is exactly
+ * what `CartItemRow`'s `imageUrl` takes.
+ */
 const SCARF = { en: "Merino wool scarf", es: "Bufanda de lana merino", pt: "Cachecol de lã merino" };
 const HOLDER = { en: "Leather card holder", es: "Tarjetero de cuero", pt: "Porta-cartões de couro" };
+const SCARF_IMAGE = "/assets/product/scarf.svg";
+const HOLDER_IMAGE = "/assets/product/card-holder.svg";
 
-const CART: Record<string, Array<{ name: Record<Lang, string>; qty: number; price: number }>> = {
-  [FiatCurrency.USD]: [
-    { name: SCARF, qty: 1, price: priceIn(FiatCurrency.USD, 0.72) },
-    { name: HOLDER, qty: 2, price: priceIn(FiatCurrency.USD, 0.14) },
-  ],
-  [FiatCurrency.ARS]: [
-    { name: SCARF, qty: 1, price: priceIn(FiatCurrency.ARS, 0.72) },
-    { name: HOLDER, qty: 2, price: priceIn(FiatCurrency.ARS, 0.14) },
-  ],
-  [FiatCurrency.BRL]: [
-    { name: SCARF, qty: 1, price: priceIn(FiatCurrency.BRL, 0.72) },
-    { name: HOLDER, qty: 2, price: priceIn(FiatCurrency.BRL, 0.14) },
-  ],
+interface CartLine {
+  name: Record<Lang, string>;
+  qty: number;
+  price: number;
+  imageUrl: string;
+}
+
+const cartLines = (currency: string): CartLine[] => [
+  { name: SCARF, qty: 1, price: priceIn(currency, 0.72), imageUrl: SCARF_IMAGE },
+  { name: HOLDER, qty: 2, price: priceIn(currency, 0.14), imageUrl: HOLDER_IMAGE },
+];
+
+const CART: Record<string, CartLine[]> = {
+  [FiatCurrency.USD]: cartLines(FiatCurrency.USD),
+  [FiatCurrency.ARS]: cartLines(FiatCurrency.ARS),
+  [FiatCurrency.BRL]: cartLines(FiatCurrency.BRL),
 };
 
 const cartFor = (currency: string) => CART[currency] ?? CART[FiatCurrency.ARS]!;
@@ -525,6 +548,8 @@ const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FLAGS_DIR = path.join(path.dirname(require.resolve("flag-icons/package.json")), "flags", "4x3");
 const LOGOS_DIR = path.join(HERE, "..", "..", "src", "react", "images");
+/** The cart's product thumbnails — demo content, so they live with the examples, not in the kit. */
+const PRODUCTS_DIR = path.join(HERE, "..", "assets");
 /**
  * The flag each language is offered under. Spanish shows ARGENTINA, not
  * Spain: every Spanish-speaking market this demo collects in is Latin
@@ -590,7 +615,7 @@ function buildMercadoPago(
 const USDC_ADDRESS = env("STELLAR_USDC_ADDRESS") ?? "";
 const USDC_MAINNET = (env("STELLAR_NETWORK") ?? "testnet").toLowerCase() === "public";
 const USDC_ISSUER =
-  env("STELLAR_USDC_ISSUER") ?? (USDC_MAINNET ? CIRCLE_USDC_ISSUER : CIRCLE_USDC_ISSUER_TESTNET);
+  env("STELLAR_USDC_ISSUER") ?? (USDC_MAINNET ? CIRCLE_USDC_ISSUER : CENTRE_USDC_ISSUER_TESTNET);
 const USDC_HORIZON =
   env("STELLAR_HORIZON_URL") ?? (USDC_MAINNET ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
 /** A syntactically valid placeholder, only ever used against the local simulator. */
@@ -873,41 +898,95 @@ const SECTION_TITLE =
  * number twice.
  */
 const QUOTE_CURRENCIES = [FiatCurrency.ARS, FiatCurrency.BRL] as const;
+/** Everything the rate book holds — the quoted currencies plus the one the USDC rail prices in. */
+const RATE_CURRENCIES = [FiatCurrency.ARS, FiatCurrency.BRL, FiatCurrency.USD] as const;
+const QUOTE_ASSET = "USDC";
+/** How long a snapshot is served before the next request triggers a refresh. */
+const RATE_TTL_MS = 60_000;
 
 /**
- * The "≈ 12,34 USDC · ≈ R$ 65,20" line under a fiat total.
+ * ONE rate book for the whole process.
  *
- * Every figure goes through the SDK's oracle, so these are live rates rather
- * than decoration: the fiat legs are converted THROUGH the USDC quote (fiat
- * → USDC → other fiat) using the same `getRate` calls the payment itself
- * would price on, which is why a stablecoin is the right hop — one rate per
- * currency, all of them mid-market.
+ * Every screen quotes the same total in the same three currencies, so
+ * pricing them per render meant a CoinGecko call per currency per screen
+ * per language switch — three round trips to redraw a line that hadn't
+ * changed, and a rate limit waiting at the end of it. The oracle is asked
+ * once per {@link RATE_TTL_MS} instead, and every render reads the snapshot:
+ * the checkout, the amount step and the payment screen are then guaranteed
+ * to agree with each other, which per-render quoting never was.
  *
- * The whole line is allowed to fail: CoinGecko rate-limits anonymous
- * callers, and a checkout that can't render because a nice-to-have line
- * didn't load would be a worse demo than one without the line. A leg that
- * fails on its own just drops out.
+ * `perUsdc[c]` is fiat units per 1 USDC. A stablecoin is the hop because it
+ * turns N² currency pairs into N rates, and it's the same
+ * `oracle.getRate(asset, currency)` call `noa.quoteCrypto` prices a real
+ * charge with — this is a cache in front of the SDK, not a second source.
+ */
+interface RateBook {
+  /** Fiat per 1 USDC, by ISO code. A currency is absent when it has never priced. */
+  perUsdc: Partial<Record<string, number>>;
+  /** When this snapshot was taken. `0` means "never" — nothing has priced yet. */
+  fetchedAt: number;
+}
+
+let rateBook: RateBook = { perUsdc: {}, fetchedAt: 0 };
+/** The refresh currently in flight, so ten concurrent renders share one. */
+let rateRefresh: Promise<RateBook> | null = null;
+
+async function refreshRates(): Promise<RateBook> {
+  const legs = await Promise.all(
+    RATE_CURRENCIES.map(async (currency) => {
+      try {
+        return [currency, await noa.oracle.getRate(QUOTE_ASSET, currency)] as const;
+      } catch {
+        // A currency that failed keeps its LAST GOOD rate rather than
+        // disappearing: a stale peso is far closer to the truth than no
+        // peso, and CoinGecko rate-limits anonymous callers often enough
+        // that dropping the line on one bad response would make the whole
+        // feature flicker.
+        return [currency, rateBook.perUsdc[currency]] as const;
+      }
+    }),
+  );
+  const perUsdc: RateBook["perUsdc"] = {};
+  for (const [currency, rate] of legs) if (typeof rate === "number") perUsdc[currency] = rate;
+  // An entirely failed refresh doesn't stamp itself as fresh — otherwise
+  // one rate-limited minute would silence the quote for the next one too.
+  rateBook = { perUsdc, fetchedAt: Object.keys(perUsdc).length > 0 ? Date.now() : rateBook.fetchedAt };
+  return rateBook;
+}
+
+/** The current book, refreshing it first if it has aged out. Never throws. */
+async function rates(): Promise<RateBook> {
+  if (Date.now() - rateBook.fetchedAt < RATE_TTL_MS) return rateBook;
+  rateRefresh ??= refreshRates().finally(() => {
+    rateRefresh = null;
+  });
+  return rateRefresh.catch(() => rateBook);
+}
+
+/**
+ * The "≈ 12,34 USDC · ≈ R$ 65,20" line under a fiat total, off the shared
+ * book above — so it costs nothing to render and every screen shows the
+ * same numbers.
+ *
+ * The line is allowed to come back empty: a checkout that can't render
+ * because a nice-to-have line didn't load would be a worse demo than one
+ * without the line, and a currency the book has no rate for simply drops
+ * out rather than taking the others with it.
  */
 async function quoteLine(currency: string, amount: number, lang: Lang): Promise<string> {
   const empty = `<div class="quote" id="quoteLine"></div>`;
   if (!Number.isFinite(amount) || amount <= 0) return empty;
 
-  let quote: CryptoQuote;
-  try {
-    quote = await noa.quoteCrypto({ amount, currency, asset: "USDC" });
-  } catch {
-    return empty;
-  }
+  const book = await rates();
+  const base = book.perUsdc[currency];
+  if (!base) return empty;
 
-  const legs = [`≈ ${quote.cryptoAmount.toFixed(2)} ${quote.asset}`];
+  const inUsdc = amount / base;
+  const legs = [`≈ ${inUsdc.toFixed(2)} ${QUOTE_ASSET}`];
   for (const target of QUOTE_CURRENCIES) {
     if (target === currency) continue;
-    try {
-      const rate = await noa.oracle.getRate(quote.asset, target);
-      legs.push(`≈ ${formatFiat(quote.cryptoAmount * rate, target)}`);
-    } catch {
-      // One unpriceable currency shouldn't cost the reader the others.
-    }
+    const rate = book.perUsdc[target];
+    if (rate) legs.push(`≈ ${formatFiat(inUsdc * rate, target)}`);
   }
 
   return `<div class="quote" id="quoteLine">${escapeHtml(legs.join(" · "))} <span class="quote-note">${escapeHtml(t(lang, "rateNote"))}</span></div>`;
@@ -1006,9 +1085,27 @@ const STATUS_LABEL_KEY: Record<string, string> = {
   refunded: "refunded",
 };
 
+/**
+ * How the SDK's own rows are labelled and worded for this reader.
+ *
+ * `providerLabel` is the important one: a payment's `provider` is the
+ * config key this demo registered the rail under — `"mercadopago-br"` — and
+ * the payer has never seen that string in their life. The picker already
+ * knows it as "Mercado Pago Brasil"; this hands the mapper the same
+ * function so the receipt agrees with the card the payer clicked.
+ */
+const rowOptions = (lang: Lang) => ({
+  locale: lang,
+  providerLabel: (name: string) => providerLabel(name, lang),
+  copyLabel: t(lang, "copy"),
+});
+
+/** Chain and network ids come off the wire lowercase; nobody writes "stellar". */
+const NETWORK_NAME: Record<string, string> = { stellar: "Stellar" };
+
 /** Every copyable row carries the reader's own word for "copy". */
 const localizeRows = (rows: DetailRowProps[], lang: Lang): DetailRowProps[] =>
-  rows.map((row) => (row.copyable ? { ...row, copyLabel: t(lang, "copy") } : row));
+  rows.map((row) => (row.copyable ? { copyLabel: t(lang, "copy"), ...row } : row));
 
 /**
  * The payment itself: QR / link / deposit instructions, live status, details.
@@ -1030,13 +1127,10 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
         itemTitle={t(lang, "receiptTitle")}
         itemSubtitle={t(lang, "receiptSubtitle")}
         logoUrl={noa.provider(order.provider).logoUrl}
-        rows={localizeRows(
-          [
-            { label: t(lang, "total"), value: formatFiat(payment.amount, payment.currency) },
-            ...paymentToDetailRows({ ...payment, status: "approved" }),
-          ],
-          lang,
-        )}
+        rows={[
+          { label: t(lang, "total"), value: formatFiat(payment.amount, payment.currency) },
+          ...paymentToDetailRows({ ...payment, status: "approved" }, rowOptions(lang)),
+        ]}
         locale={lang}
       />,
     );
@@ -1046,12 +1140,16 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
   // For a USDC charge the exact amount and the memo are the two things that
   // decide whether the transfer can be credited at all, so they lead the
   // detail rows rather than being buried under the payment's own metadata.
-  const depositRows = usdc && payment.deposit
+  const depositRows: DetailRowProps[] = usdc && payment.deposit
     ? [
-        { label: "Send exactly", value: `${payment.deposit.amount} ${payment.deposit.asset}`, copyable: true },
-        { label: "To address", value: payment.deposit.accountNumber ?? "", copyable: true },
-        { label: "Memo (required)", value: payment.deposit.reference ?? "", copyable: true, valueColor: "var(--pg-green-ink)" },
-        { label: "Network", value: payment.deposit.network ?? "" },
+        { label: t(lang, "sendExactly"), value: `${payment.deposit.amount} ${payment.deposit.asset}`, copyable: true },
+        { label: t(lang, "toAddress"), value: payment.deposit.accountNumber ?? "", copyable: true },
+        // The one field that decides whether the money can be credited at
+        // all: a transfer without this memo settles on-chain and belongs to
+        // no order. It's flagged ON THE ROW rather than explained in a
+        // paragraph underneath, where it was being read after the mistake.
+        { label: t(lang, "memoRequired"), value: payment.deposit.reference ?? "", copyable: true, warn: true },
+        { label: t(lang, "networkLabel"), value: NETWORK_NAME[payment.deposit.network ?? ""] ?? payment.deposit.network ?? "" },
       ]
     : // A native QR is a payload the payer can also paste into their banking
       // app (PIX "copia e cola"), so it's offered as text too — scanning your
@@ -1076,11 +1174,12 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
       qr={payment.qrImage ? { src: payment.qrImage } : undefined}
       qrIsPaymentLink={payment.synthesizedQr && !usdc}
       paymentLink={payment.link}
-      rows={localizeRows([...depositRows, ...paymentToDetailRows({ ...payment, status: state })], lang)}
+      rows={[...localizeRows(depositRows, lang), ...paymentToDetailRows({ ...payment, status: state }, rowOptions(lang))]}
+      // In the wide layout the value column has room, so ids show as much of
+      // themselves as fits rather than being cut to a fixed `abc123…def456`.
+      fitValues={layout === "split"}
     />,
   );
-
-  const memoWarning = usdc ? `<p class="warn">${t(lang, "memoWarning")}</p>` : "";
 
   // Only ever offered for a rail with no credentials behind it: there is no
   // way to fake a payment on a real account, sandbox or otherwise, and none
@@ -1092,7 +1191,7 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
        </div>`
     : "";
 
-  return `${view}${memoWarning}${simulate}<button class="ghost" onclick="reset()">${t(lang, "startOver")}</button>`;
+  return `${view}${simulate}<button class="ghost" onclick="reset()">${t(lang, "startOver")}</button>`;
 }
 
 // --- the charge flow (classic wizard) --------------------------------------
@@ -1199,6 +1298,7 @@ async function renderOrderColumn(currency: string, lang: Lang): Promise<string> 
           name={item.name[lang]}
           qty={item.qty}
           qtyLabel={t(lang, "qtyLabel")}
+          imageUrl={item.imageUrl}
           price={formatFiat(item.price * item.qty, currency)}
         />,
       ),
@@ -1342,7 +1442,12 @@ const actions: Record<string, (payload: Record<string, unknown>) => Promise<unkn
    * content is a button.
    */
   flow: async (payload) => {
-    const state = { ...parseState(payload), step: "provider" as Step, reference: null, error: undefined };
+    const previous = parseState(payload);
+    // Start over means START OVER. Only the language and the flow survive:
+    // re-parsing from those two alone is what puts the rail, the currency,
+    // the method and the amount back to unchosen, so the card someone
+    // picked last time isn't still sitting there selected on a fresh run.
+    const state = parseState({ lang: previous.lang, flow: previous.flow });
     if (state.flow === "pay" && applicableSteps(state).length === 0) return createOrder(state, amountFor(state));
     return reply(state);
   },
@@ -1473,6 +1578,10 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
   }
   if (req.method === "GET" && url.pathname.startsWith("/assets/logo/")) {
     serveAsset(res, LOGOS_DIR, url.pathname);
+    return;
+  }
+  if (req.method === "GET" && url.pathname.startsWith("/assets/product/")) {
+    serveAsset(res, PRODUCTS_DIR, url.pathname);
     return;
   }
 
@@ -1650,6 +1759,11 @@ const PAGE = /* html */ `<!doctype html>
     --noa-radio: var(--pg-border);
     --noa-button-bg: var(--pg-accent);
     --noa-button-fg: var(--pg-surface);
+    /* The kit's one alarm colour, used by DetailRow's 'warn' rows. Amber
+       is reserved for THIS — a field that breaks the payment if it's
+       skipped — which is why a pending status doesn't get to use it. */
+    --noa-warning: #B45309;
+    --noa-warning-wash: rgba(245, 158, 11, 0.14);
   }
 
   html[data-theme="dark"] {
@@ -1665,6 +1779,10 @@ const PAGE = /* html */ `<!doctype html>
     --pg-code: #171719;
     --pg-band: #232326;
     --noa-button-fg: #18181b;
+    /* #B45309 is a dark amber for white paper; on a near-black panel it
+       reads as brown. Same role, lifted to where it's legible. */
+    --noa-warning: #F0B429;
+    --noa-warning-wash: rgba(240, 180, 41, 0.13);
   }
 
   body {
@@ -1824,11 +1942,6 @@ const PAGE = /* html */ `<!doctype html>
   .quote-note { opacity: 0.75; }
 
   .error { color: #c2536a; font-size: 12.5px; line-height: 1.65; margin: 12px 0 0; }
-  .warn {
-    margin: 12px 0 0; padding: 10px 12px; border-radius: var(--pg-radius);
-    font-size: 11.5px; line-height: 1.65;
-    background: var(--pg-green-wash); border: 1px solid var(--pg-green-edge); color: var(--pg-green-ink);
-  }
 
   /* Buttons — the landing's outlined shape: transparent, accent border, a
      mint wash and a 1px lift on hover. */
@@ -1863,6 +1976,16 @@ const PAGE = /* html */ `<!doctype html>
   .input:hover { border-color: var(--pg-faint); }
   .input:focus { border-color: var(--pg-green-edge); }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* No spinner on a number field. The browser's own is a different control
+     on every platform — a grey pair on Chrome, hidden until hover on
+     Safari, nothing at all on mobile — so it can't be made to look like
+     anything else on the page, and an amount is typed, not nudged. Both
+     lines are needed: WebKit/Blink draw a pseudo-element, Firefox needs the
+     field's own appearance reset. */
+  .input[type="number"]::-webkit-outer-spin-button,
+  .input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; appearance: none; margin: 0; }
+  .input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 
   .note {
     margin-top: 18px; padding: 14px; border: 1px solid var(--pg-border);
@@ -2094,6 +2217,7 @@ const PAGE = /* html */ `<!doctype html>
     if (quoteTimer) { clearTimeout(quoteTimer); quoteTimer = null; }
   }
 
+
   function scheduleQuote() {
     cancelQuote();
     var line = document.getElementById('quoteLine');
@@ -2307,6 +2431,21 @@ const PAGE = /* html */ `<!doctype html>
 </script>
 </body>
 </html>`;
+
+/**
+ * Keep the rate book warm in the background.
+ *
+ * `rates()` would refresh lazily on the first request that finds it stale,
+ * but that request then WAITS for CoinGecko — the one screen in a minute
+ * that happens to be unlucky renders slower than every other. Refreshing on
+ * a timer means every render is served from a snapshot that's at most a
+ * minute old and nobody pays for it. `unref` so the timer never holds the
+ * process open, and a swallowed rejection because a missed refresh is not a
+ * reason to take the demo down.
+ */
+const rateTimer = setInterval(() => void rates(), RATE_TTL_MS);
+rateTimer.unref();
+void rates();
 
 server.listen(PORT, () => {
   console.log(`\nNOA Pay demo → http://localhost:${PORT}  (--env=${DEMO_ENV})`);

@@ -52,6 +52,7 @@ export type {
 export {
   UsdcProvider,
   CIRCLE_USDC_ISSUER,
+  CENTRE_USDC_ISSUER_TESTNET,
   CIRCLE_USDC_ISSUER_TESTNET,
   MAX_MEMO_BYTES,
 } from "@/providers/usdc/UsdcProvider";

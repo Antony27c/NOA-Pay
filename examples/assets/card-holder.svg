@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Leather card holder">
+  <!-- See scarf.svg for why these are drawn instead of photographed. -->
+  <rect width="64" height="64" fill="#E7E0D5"/>
+  <!-- the card peeking out of the pocket -->
+  <rect x="21" y="12" width="26" height="19" rx="2.6" fill="#CFC7B9"/>
+  <rect x="21" y="17" width="26" height="3.4" fill="#AFA698"/>
+  <rect x="24.5" y="24" width="9" height="2.4" rx="1.2" fill="#AFA698"/>
+  <!-- the holder -->
+  <path d="M13 25h38a3.4 3.4 0 0 1 3.4 3.4v18.2A3.4 3.4 0 0 1 51 50H13a3.4 3.4 0 0 1-3.4-3.4V28.4A3.4 3.4 0 0 1 13 25Z" fill="#7C4B2C"/>
+  <path d="M9.6 31.4h44.8" stroke="#5D3620" stroke-width="1.3"/>
+  <g stroke="#D9B189" stroke-width="1" stroke-linecap="round" stroke-dasharray="2 3" opacity=".9">
+    <path d="M13.4 28.6v18M50.6 28.6v18"/>
+  </g>
+</svg>
