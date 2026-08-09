@@ -186,10 +186,15 @@ cp .env.example .env
 The repo ships a Mercado Pago simulator so you can run every action offline, with no credentials at all:
 
 ```bash
-npm run demo   # link → QR → signed webhook → automatic unlock → expiry, renewal, revocation
+npm run demo      # console: link → QR → signed webhook → unlock → expiry, renewal, revocation
+npm run demo:ui   # a paywalled magazine at http://localhost:4000 — watch an article unlock
 ```
 
-It covers the paths that are awkward to test against a real account: duplicate-webhook idempotency, amount-mismatch rejection, access lapsing, and the signed webhooks this library emits (received and verified by a local server it starts itself).
+`demo` covers the paths that are awkward to test against a real account: duplicate-webhook idempotency, amount-mismatch rejection, access lapsing, and the signed webhooks this library emits (received and verified by a local server it starts itself).
+
+`demo:ui` makes the paywall visible: three articles render locked or unlocked based on nothing but `hasAccess(reader, articleId)`, and you pay one and watch it open. Switch readers to see access is per-subject, hit "Simulate paying half" to watch reconciliation refuse to unlock, then renew and revoke from the access panel. The page is server-rendered from the real `noa-pay/react` components.
+
+Both simulate the *payment* and never the confirmation — the webhook they build is signed with the same HMAC scheme real Mercado Pago uses, and goes through the same `handleWebhook` pipeline. Set `MP_AR_ACCESS_TOKEN` and `demo:ui` talks to the real Mercado Pago sandbox instead; the simulate buttons disappear (there's no honest way to fake someone paying a real charge) and the page falls back to polling, which unlocks only if a payment genuinely landed.
 
 ## Mercado Pago
 
@@ -629,6 +634,7 @@ examples/
 │   ├── payment-link.ts                  npm run flow:mercadopago:link
 │   ├── pix.ts                           npm run flow:mercadopago:pix
 │   ├── paywall-demo.ts                  npm run demo — simulated webhook → automatic unlock
+│   ├── demo-ui.tsx                      npm run demo:ui — paywalled magazine at localhost:4000
 │   ├── confirm-order-on-return.ts       fallback for when the webhook is slow/unreachable
 │   └── webhook-server.ts                minimal Node webhook receiver
 ├── etherfuse/
@@ -645,6 +651,7 @@ examples/
 
 ```bash
 npm run demo                    # paywall demo: simulated webhook → automatic unlock
+npm run demo:ui                 # the same, as a paywalled magazine at http://localhost:4000
 npm run flow:mercadopago:link   # Mercado Pago payment link
 npm run flow:mercadopago:pix    # Mercado Pago PIX (needs a real production BRL account)
 npm run flow                    # Etherfuse, every supported chain
