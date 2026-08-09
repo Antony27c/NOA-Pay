@@ -73,6 +73,12 @@ export function PaymentMethodCard({
         onClick={interactive ? onSelect : undefined}
         role={interactive ? "button" : undefined}
         aria-disabled={disabled || undefined}
+        // Hooks for the page's stylesheet: inline styles can't express
+        // `:hover`, so the card exposes its state as attributes and lets the
+        // host theme the interaction (see `noa-pay/react`'s theming note).
+        className="noa-method-card"
+        data-noa-selected={selected || undefined}
+        data-noa-disabled={disabled || undefined}
         style={{
           display: "flex",
           alignItems: "center",

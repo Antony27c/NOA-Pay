@@ -31,7 +31,12 @@ export function PaymentOptionRow({
     <div
       onClick={onSelect}
       role={onSelect ? "button" : undefined}
+      // Same hover hooks as `PaymentMethodCard`: state as attributes, the
+      // interaction itself left to the page's stylesheet.
+      className="noa-option-row"
+      data-noa-selected={selected || undefined}
       style={{
+        transition: "border-color 180ms ease, background 180ms ease",
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",

@@ -12,6 +12,13 @@ export interface ReceivePaymentProps {
   /** Live status pill (e.g. "Waiting for payment") shown under the amount. Omit to skip it entirely. */
   statusLabel?: string;
   statusColor?: string;
+  /**
+   * Marks the status as still IN FLIGHT (the payer hasn't paid yet, the rail
+   * hasn't answered yet). The pill then drops `statusColor` entirely and
+   * renders monochrome with a spinner — waiting is shown as motion, not as a
+   * warning colour, because nothing has gone wrong.
+   */
+  statusBusy?: boolean;
   /** QR to scan — pass `src` (server-rendered) or `value` (client-rendered). Omit when there's nothing scannable (e.g. a link-only charge) and let `paymentLink` drive an auto-generated QR instead. */
   qr?: Pick<QRCodeProps, "src" | "value">;
   /**
@@ -23,6 +30,14 @@ export interface ReceivePaymentProps {
    * inferred automatically and the QR renders client-side from `paymentLink`.
    */
   qrIsPaymentLink?: boolean;
+  /**
+   * `"stacked"` (default) keeps the phone-shaped column the screen has
+   * always been. `"split"` lays it out as a two-column form for a desktop
+   * checkout — payment information on one side, the QR on the other, with
+   * the payment-link button spanning both underneath — and collapses back
+   * to one column under 760px.
+   */
+  layout?: "stacked" | "split";
   /** Shown instead of (or alongside) the QR for hosted-checkout charges. */
   paymentLink?: string;
   paymentLinkLabel?: string;
@@ -46,6 +61,25 @@ export interface ReceivePaymentProps {
   locale?: Locale;
 }
 
+/**
+ * The stylesheet this screen needs and inline styles can't express: the
+ * spinner's keyframes and the split layout's media query. Rendered inside the
+ * component so it travels with it — including through
+ * `renderToStaticMarkup`, where there is no bundler and no hydration to
+ * attach anything.
+ */
+const RECEIVE_CSS = `
+.noa-receive-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,330px);gap:clamp(20px,3vw,36px);align-items:start}
+.noa-receive-split .noa-receive__qr{justify-self:center}
+@media (max-width:760px){
+  .noa-receive-split{grid-template-columns:minmax(0,1fr);gap:22px}
+  .noa-receive-split .noa-receive__info{text-align:center}
+}
+@keyframes noa-spin{to{transform:rotate(360deg)}}
+.noa-spinner{animation:noa-spin 900ms linear infinite}
+@media (prefers-reduced-motion:reduce){.noa-spinner{animation-duration:2600ms}}
+`;
+
 /** "Scan to pay" screen: a real payment QR (e.g. PIX) or, for link-based checkouts, a QR of the link itself with a small "continue from your phone" caption. Amount, live status, and order details round it out. Colors are set via `--noa-*` CSS custom properties (with light-mode fallbacks baked in), so a page that defines dark-mode overrides for them re-themes this automatically. */
 export function ReceivePayment({
   locale = "en",
@@ -53,8 +87,10 @@ export function ReceivePayment({
   amount,
   statusLabel,
   statusColor = "#9CA3AF",
+  statusBusy = false,
   qr,
   qrIsPaymentLink = false,
+  layout = "stacked",
   paymentLink,
   paymentLinkLabel = t(locale, "openPaymentLink"),
   paymentLinkOpenedLabel = t(locale, "paymentLinkOpened"),
@@ -67,6 +103,7 @@ export function ReceivePayment({
   const effectiveQr = qr ?? autoLinkQr;
   const isLinkQr = qrIsPaymentLink || (!qr && !!autoLinkQr);
   const resolvedTitle = title ?? t(locale, "scanToPay");
+  const split = layout === "split";
 
   // One checkout attempt at a time — see `paymentLinkLockMs`. Only takes
   // effect once hydrated; a statically rendered page always ships the link
@@ -79,18 +116,49 @@ export function ReceivePayment({
     return () => clearTimeout(timer);
   }, [linkLocked, paymentLinkLockMs]);
 
-  return (
-    <div style={{ ...screenCardStyle, fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)", background: "var(--noa-panel, #fff)", borderRadius: "var(--noa-radius-xl, 24px)", padding: 20, color: "var(--noa-fg, #111827)" }}>
-      <div style={{ textAlign: "center" }}>
-        <div style={{ fontSize: 18, fontWeight: 700 }}>{resolvedTitle}</div>
-        <div style={{ fontSize: 32, fontWeight: 800, marginTop: 8 }}>{amount}</div>
-        {statusLabel ? (
+  const header = (
+    <div style={{ textAlign: split ? "left" : "center" }}>
+      <div style={{ fontSize: 18, fontWeight: 700 }}>{resolvedTitle}</div>
+      <div style={{ fontSize: split ? 36 : 32, fontWeight: 800, marginTop: 8, letterSpacing: "-0.02em" }}>{amount}</div>
+      {statusLabel ? (
+        statusBusy ? (
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              marginTop: 10,
+              padding: "5px 12px 5px 10px",
+              borderRadius: 999,
+              background: "var(--noa-bg-soft, #F3F4F6)",
+              border: "1px solid var(--noa-border, #E5E7EB)",
+              color: "var(--noa-muted, #6B7280)",
+              fontSize: 12,
+              fontWeight: 600,
+            }}
+          >
+            <span
+              className="noa-spinner"
+              aria-hidden="true"
+              style={{
+                width: 12,
+                height: 12,
+                borderRadius: "50%",
+                border: "1.6px solid var(--noa-border, #D1D5DB)",
+                borderTopColor: "var(--noa-fg, #111827)",
+                display: "block",
+                flexShrink: 0,
+              }}
+            />
+            <span role="status">{statusLabel}</span>
+          </div>
+        ) : (
           <div
             style={{
               display: "inline-flex",
               alignItems: "center",
               gap: 6,
-              marginTop: 8,
+              marginTop: 10,
               padding: "4px 10px",
               borderRadius: 999,
               background: `${statusColor}1A`,
@@ -102,85 +170,129 @@ export function ReceivePayment({
             <span style={{ width: 6, height: 6, borderRadius: "50%", background: statusColor }} />
             {statusLabel}
           </div>
-        ) : null}
+        )
+      ) : null}
+    </div>
+  );
+
+  const detailRows = rows?.length ? (
+    <div style={{ marginTop: 20, paddingTop: 12, borderTop: "1px dashed var(--noa-border, #E5E7EB)" }}>
+      {rows.map((row, i) => (
+        <DetailRow key={i} {...row} />
+      ))}
+    </div>
+  ) : null;
+
+  const qrBlock = effectiveQr ? (
+    <div className="noa-receive__qr" style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: split ? 0 : 20 }}>
+      <div style={{ background: "#fff", border: "1px solid var(--noa-border, #E5E7EB)", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16 }}>
+        <QRCode {...effectiveQr} size={split ? 240 : 220} />
       </div>
+      {isLinkQr ? (
+        <div style={{ fontSize: 12, color: "var(--noa-muted, #9CA3AF)", marginTop: 10, textAlign: "center" }}>{t(locale, "continueFromPhone")}</div>
+      ) : null}
+    </div>
+  ) : null;
 
-      {effectiveQr ? (
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 20 }}>
-          <div style={{ background: "#fff", border: "1px solid var(--noa-border, #E5E7EB)", borderRadius: "var(--noa-radius-lg, 16px)", padding: 16 }}>
-            <QRCode {...effectiveQr} size={220} />
+  const linkButton = paymentLink ? (
+    <a
+      href={paymentLink}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="noa-pay-link"
+      data-noa-payment-link=""
+      data-locked-label={paymentLinkOpenedLabel}
+      data-lock-ms={paymentLinkLockMs}
+      aria-disabled={linkLocked || undefined}
+      onClick={(event) => {
+        if (linkLocked) {
+          event.preventDefault();
+          return;
+        }
+        if (paymentLinkLockMs > 0) setLinkLocked(true);
+      }}
+      style={{
+        display: "block",
+        textAlign: "center",
+        width: "100%",
+        boxSizing: "border-box",
+        background: linkLocked ? "var(--noa-surface-alt, #F3F4F6)" : "var(--noa-button-bg, #111827)",
+        color: linkLocked ? "var(--noa-muted, #9CA3AF)" : "var(--noa-button-fg, #fff)",
+        borderRadius: "var(--noa-radius-lg, 16px)",
+        padding: 16,
+        fontSize: 15,
+        fontWeight: 700,
+        marginTop: 20,
+        textDecoration: "none",
+        cursor: linkLocked ? "default" : "pointer",
+        pointerEvents: linkLocked ? "none" : undefined,
+        transition: "transform 180ms ease, filter 180ms ease, box-shadow 180ms ease",
+      }}
+    >
+      {linkLocked ? paymentLinkOpenedLabel : paymentLinkLabel}
+    </a>
+  ) : null;
+
+  const copyButton = onCopyCode ? (
+    <button
+      type="button"
+      className="noa-copy-code"
+      onClick={onCopyCode}
+      style={{
+        width: "100%",
+        background: "var(--noa-surface-alt, #F3F4F6)",
+        color: "var(--noa-fg, #111827)",
+        border: "none",
+        borderRadius: "var(--noa-radius-lg, 16px)",
+        padding: 14,
+        fontSize: 14,
+        fontWeight: 700,
+        marginTop: 10,
+        cursor: "pointer",
+        transition: "filter 180ms ease",
+      }}
+    >
+      {copyLabel}
+    </button>
+  ) : null;
+
+  return (
+    <div
+      style={{
+        ...screenCardStyle,
+        // A split screen is a desktop form, not a phone card: it fills the
+        // panel it was given instead of capping at the stacked width.
+        maxWidth: split ? "100%" : screenCardStyle.maxWidth,
+        fontFamily: "var(--noa-font, Helvetica, Arial, sans-serif)",
+        background: "var(--noa-panel, #fff)",
+        borderRadius: "var(--noa-radius-xl, 24px)",
+        padding: split ? 0 : 20,
+        color: "var(--noa-fg, #111827)",
+      }}
+    >
+      <style dangerouslySetInnerHTML={{ __html: RECEIVE_CSS }} />
+
+      {split ? (
+        <>
+          <div className="noa-receive-split">
+            <div className="noa-receive__info" style={{ minWidth: 0 }}>
+              {header}
+              {detailRows}
+            </div>
+            {qrBlock}
           </div>
-          {isLinkQr ? (
-            <div style={{ fontSize: 12, color: "var(--noa-muted, #9CA3AF)", marginTop: 10, textAlign: "center" }}>{t(locale, "continueFromPhone")}</div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {paymentLink ? (
-        <a
-          href={paymentLink}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-noa-payment-link=""
-          data-locked-label={paymentLinkOpenedLabel}
-          data-lock-ms={paymentLinkLockMs}
-          aria-disabled={linkLocked || undefined}
-          onClick={(event) => {
-            if (linkLocked) {
-              event.preventDefault();
-              return;
-            }
-            if (paymentLinkLockMs > 0) setLinkLocked(true);
-          }}
-          style={{
-            display: "block",
-            textAlign: "center",
-            width: "100%",
-            boxSizing: "border-box",
-            background: linkLocked ? "var(--noa-surface-alt, #F3F4F6)" : "var(--noa-button-bg, #111827)",
-            color: linkLocked ? "var(--noa-muted, #9CA3AF)" : "var(--noa-button-fg, #fff)",
-            borderRadius: "var(--noa-radius-lg, 16px)",
-            padding: 16,
-            fontSize: 15,
-            fontWeight: 700,
-            marginTop: 20,
-            textDecoration: "none",
-            cursor: linkLocked ? "default" : "pointer",
-            pointerEvents: linkLocked ? "none" : undefined,
-          }}
-        >
-          {linkLocked ? paymentLinkOpenedLabel : paymentLinkLabel}
-        </a>
-      ) : null}
-
-      {onCopyCode ? (
-        <button
-          type="button"
-          onClick={onCopyCode}
-          style={{
-            width: "100%",
-            background: "var(--noa-surface-alt, #F3F4F6)",
-            color: "var(--noa-fg, #111827)",
-            border: "none",
-            borderRadius: "var(--noa-radius-lg, 16px)",
-            padding: 14,
-            fontSize: 14,
-            fontWeight: 700,
-            marginTop: 10,
-            cursor: "pointer",
-          }}
-        >
-          {copyLabel}
-        </button>
-      ) : null}
-
-      {rows?.length ? (
-        <div style={{ marginTop: 20, paddingTop: 12, borderTop: "1px dashed var(--noa-border, #E5E7EB)" }}>
-          {rows.map((row, i) => (
-            <DetailRow key={i} {...row} />
-          ))}
-        </div>
-      ) : null}
+          {linkButton}
+          {copyButton}
+        </>
+      ) : (
+        <>
+          {header}
+          {qrBlock}
+          {linkButton}
+          {copyButton}
+          {detailRows}
+        </>
+      )}
     </div>
   );
 }

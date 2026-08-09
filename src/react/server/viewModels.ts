@@ -16,9 +16,17 @@ import type { DetailRowProps } from "../primitives/DetailRow";
 import type { QRCodeProps } from "../primitives/QRCode";
 import { renderQrDataUrl } from "./qr";
 
-/** Status → colour, shared by every status pill and row this file produces. */
+/**
+ * Status → colour, shared by every status pill and row this file produces.
+ *
+ * `pending` is deliberately NEUTRAL grey rather than amber: nothing is wrong
+ * with a payment that hasn't arrived yet — it's the expected state for the
+ * whole time the payer is scanning the QR — and a warning colour sitting
+ * under the amount reads as a problem. Waiting is shown as motion instead
+ * (the spinner in `ReceivePayment`), not as colour.
+ */
 export const PAYMENT_STATUS_COLOR: Record<PaymentStatus, string> = {
-  pending: "#F59E0B",
+  pending: "#6B7280",
   approved: "#16A34A",
   rejected: "#DC2626",
   refunded: "#6B7280",

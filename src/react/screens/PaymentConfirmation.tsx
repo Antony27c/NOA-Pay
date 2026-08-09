@@ -92,6 +92,7 @@ export function PaymentConfirmation({ itemTitle, itemSubtitle, rows, logoUrl, sh
         <button
           type="button"
           onClick={onPrint}
+          className="noa-btn noa-btn--soft"
           data-noa-action="print"
           style={{
             flex: 1,
@@ -103,6 +104,7 @@ export function PaymentConfirmation({ itemTitle, itemSubtitle, rows, logoUrl, sh
             fontSize: 15,
             fontWeight: 700,
             cursor: "pointer",
+            transition: "filter 180ms ease, transform 180ms ease",
           }}
         >
           {t(locale, "print")}
@@ -110,6 +112,7 @@ export function PaymentConfirmation({ itemTitle, itemSubtitle, rows, logoUrl, sh
         <button
           type="button"
           onClick={onShare}
+          className="noa-btn noa-btn--solid"
           data-noa-action="share"
           data-share-text={resolvedShareText}
           style={{
@@ -122,6 +125,7 @@ export function PaymentConfirmation({ itemTitle, itemSubtitle, rows, logoUrl, sh
             fontSize: 15,
             fontWeight: 700,
             cursor: "pointer",
+            transition: "filter 180ms ease, transform 180ms ease",
           }}
         >
           {t(locale, "share")}

@@ -7,10 +7,15 @@
  *              option, then the payment itself. This is the library reduced
  *              to its point: pick where the money comes in, say how much,
  *              hand over a QR or a link.
+ *   Pay      — the same wizard from the buyer's side, and NOTHING after it:
+ *              the last choice creates the charge, so picking the method
+ *              hands over the QR instead of a "Pay $X" button that promises
+ *              one. A payer confirming they want to see how to pay is a
+ *              screen with no question on it.
  *   Checkout — the same payment, seen from a storefront: a fixed cart, a
  *              payment-method picker beside it, one price.
  *
- * Both end in the same place — `noa.createPayment(...)` → show the QR /
+ * All three end in the same place — `noa.createPayment(...)` → show the QR /
  * checkout link → poll `noa.findPayment(reference)` until the rail says
  * approved → receipt. The screens are the actual `noa-pay/react` components
  * (`CartItemRow`, `SummaryRow`, `PaymentMethodCard`, `PaymentOptionRow`,
@@ -79,6 +84,7 @@ import {
   PaymentOptionRow,
   ReceivePayment,
   SummaryRow,
+  type DetailRowProps,
 } from "../../src/react";
 import { formatFiat, paymentToDetailRows, statusColor } from "../../src/react/server";
 import { createMockMercadoPago } from "../helpers/mock-mercadopago";
@@ -139,23 +145,11 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     langName: "English",
     providerRequired: "Pick a payment rail to continue.",
     flowPay: "Pay as the customer",
-    flowPayHint: "The payer's side: card form, then the receipt",
+    flowPayHint: "The payer's side: pick a rail, get the payment details",
     flowChargeHint: "The merchant's side: build a charge to send",
     flowCheckoutHint: "The same charge, seen from a storefront",
-    subtitlePay: "You're the buyer now. This is what they fill in.",
-    stepCard: "Card",
-    payTitle: "Card details",
-    cardName: "Name on card",
-    cardNamePh: "J. Perez",
-    cardNumber: "Card number",
-    cardExpiry: "Expiry",
-    cardCvv: "CVV",
-    payNowCard: "Pay {amount}",
-    paying: "Processing…",
-    payingHint: "Nothing is charged: the card is never sent anywhere. The demo marks the charge paid in its local simulator, which is the same state a real payment would land in.",
-    cardRequired: "Complete every field to continue.",
-    payReal: "This rail is backed by a real account, so the payment has to be made for real — open the checkout below.",
-    amountToPay: "Amount to pay",
+    subtitlePay: "You're the buyer now. Pick how you'd like to pay.",
+    preparing: "Preparing the payment…",
     brand: "NOA Pay",
     global: "Global",
 
@@ -175,6 +169,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     continueLabel: "Continue",
 
     yourOrder: "Your order",
+    qtyLabel: "Qty",
     subtotal: "Subtotal",
     shipping: "Shipping",
     free: "Free",
@@ -197,6 +192,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     comingSoon: "Coming soon",
     feeCaption: "fee",
     waiting: "Waiting for payment",
+    processing: "Processing the payment",
     approved: "Payment approved",
     rejected: "Payment rejected",
     expired: "Payment expired",
@@ -213,7 +209,10 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     genericError: "Something went wrong. Please try again.",
     emailRequired: "Enter an email to continue.",
     amountRequired: "Enter an amount greater than zero.",
-    cryptoNote: "≈ {amount} {asset} at today's rate",
+    rateNote: "at today's rate",
+    quoting: "updating…",
+    copy: "Copy",
+    copied: "Copied",
     memoWarning: "Include the memo. Without it the transfer can't be matched to this payment.",
     noProviders: "No payment rail is configured in this run.",
   },
@@ -221,23 +220,11 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     langName: "Español",
     providerRequired: "Elegí un medio de cobro para continuar.",
     flowPay: "Pagar como cliente",
-    flowPayHint: "El lado del pagador: formulario y comprobante",
+    flowPayHint: "El lado del pagador: elegí el medio y pagá",
     flowChargeHint: "El lado del comercio: armar un cobro para enviar",
     flowCheckoutHint: "El mismo cobro, visto desde una tienda",
-    subtitlePay: "Ahora sos el comprador. Esto es lo que completa.",
-    stepCard: "Tarjeta",
-    payTitle: "Datos de la tarjeta",
-    cardName: "Nombre en la tarjeta",
-    cardNamePh: "J. Perez",
-    cardNumber: "Número de tarjeta",
-    cardExpiry: "Vencimiento",
-    cardCvv: "CVV",
-    payNowCard: "Pagar {amount}",
-    paying: "Procesando…",
-    payingHint: "No se cobra nada: la tarjeta no se manda a ningún lado. El demo marca el cobro como pagado en su simulador local, que es el mismo estado al que llegaría un pago real.",
-    cardRequired: "Completá todos los campos para continuar.",
-    payReal: "Este medio está respaldado por una cuenta real, así que el pago hay que hacerlo de verdad — abrí el checkout de abajo.",
-    amountToPay: "Monto a pagar",
+    subtitlePay: "Ahora sos el comprador. Elegí cómo querés pagar.",
+    preparing: "Preparando el pago…",
     brand: "NOA Pay",
     global: "Global",
 
@@ -257,12 +244,15 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     continueLabel: "Continuar",
 
     yourOrder: "Tu pedido",
+    qtyLabel: "Cant.",
     subtotal: "Subtotal",
     shipping: "Envío",
     free: "Gratis",
     total: "Total",
-    payWith: "Cobrar con",
-    howToPay: "¿Cómo querés cobrar?",
+    // Esta vista es la del CLIENTE en una tienda, no la del comercio: acá se
+    // paga, no se cobra.
+    payWith: "Pagar con",
+    howToPay: "¿Cómo querés pagar?",
     methodLink: "Link de pago",
     methodLinkHint: "Tarjeta, dinero en cuenta o efectivo",
     methodQr: "QR PIX",
@@ -279,6 +269,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     comingSoon: "Próximamente",
     feeCaption: "comisión",
     waiting: "Esperando el pago",
+    processing: "Procesando el pago",
     approved: "Pago aprobado",
     rejected: "Pago rechazado",
     expired: "Pago vencido",
@@ -295,7 +286,10 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     genericError: "Algo salió mal. Probá de nuevo.",
     emailRequired: "Ingresá un email para continuar.",
     amountRequired: "Ingresá un monto mayor a cero.",
-    cryptoNote: "≈ {amount} {asset} al valor de hoy",
+    rateNote: "al valor de hoy",
+    quoting: "actualizando…",
+    copy: "Copiar",
+    copied: "Copiado",
     memoWarning: "Incluí el memo. Sin él la transferencia no se puede asociar a este cobro.",
     noProviders: "No hay ningún medio de cobro configurado en esta corrida.",
   },
@@ -303,23 +297,11 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     langName: "Português",
     providerRequired: "Escolha um meio de cobrança para continuar.",
     flowPay: "Pagar como cliente",
-    flowPayHint: "O lado do pagador: formulário e comprovante",
+    flowPayHint: "O lado do pagador: escolha o meio e pague",
     flowChargeHint: "O lado do lojista: montar uma cobrança para enviar",
     flowCheckoutHint: "A mesma cobrança, vista de uma loja",
-    subtitlePay: "Agora você é o comprador. É isto que ele preenche.",
-    stepCard: "Cartão",
-    payTitle: "Dados do cartão",
-    cardName: "Nome no cartão",
-    cardNamePh: "J. Silva",
-    cardNumber: "Número do cartão",
-    cardExpiry: "Validade",
-    cardCvv: "CVV",
-    payNowCard: "Pagar {amount}",
-    paying: "Processando…",
-    payingHint: "Nada é cobrado: o cartão não é enviado a lugar nenhum. O demo marca a cobrança como paga no simulador local, que é o mesmo estado a que um pagamento real chegaria.",
-    cardRequired: "Preencha todos os campos para continuar.",
-    payReal: "Este trilho é lastreado por uma conta real, então o pagamento tem de ser feito de verdade — abra o checkout abaixo.",
-    amountToPay: "Valor a pagar",
+    subtitlePay: "Agora você é o comprador. Escolha como quer pagar.",
+    preparing: "Preparando o pagamento…",
     brand: "NOA Pay",
     global: "Global",
 
@@ -339,12 +321,13 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     continueLabel: "Continuar",
 
     yourOrder: "Seu pedido",
+    qtyLabel: "Qtd.",
     subtotal: "Subtotal",
     shipping: "Frete",
     free: "Grátis",
     total: "Total",
-    payWith: "Receber com",
-    howToPay: "Como você quer receber?",
+    payWith: "Pagar com",
+    howToPay: "Como você quer pagar?",
     methodLink: "Link de pagamento",
     methodLinkHint: "Cartão, saldo em conta ou dinheiro",
     methodQr: "QR PIX",
@@ -361,6 +344,7 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     comingSoon: "Em breve",
     feeCaption: "taxa",
     waiting: "Aguardando o pagamento",
+    processing: "Processando o pagamento",
     approved: "Pagamento aprovado",
     rejected: "Pagamento recusado",
     expired: "Pagamento expirado",
@@ -377,7 +361,10 @@ const STRINGS: Record<Lang, Record<string, string>> = {
     genericError: "Algo deu errado. Tente novamente.",
     emailRequired: "Informe um e-mail para continuar.",
     amountRequired: "Informe um valor maior que zero.",
-    cryptoNote: "≈ {amount} {asset} pela cotação de hoje",
+    rateNote: "pela cotação de hoje",
+    quoting: "atualizando…",
+    copy: "Copiar",
+    copied: "Copiado",
     memoWarning: "Inclua o memo. Sem ele a transferência não pode ser associada a esta cobrança.",
     noProviders: "Nenhum trilho de cobrança configurado nesta execução.",
   },
@@ -752,17 +739,21 @@ async function readStatus(order: DemoOrder): Promise<PaymentState | null> {
 // ---------------------------------------------------------------------------
 
 /**
- * The classic wizard's steps. `currency` and `method` are auto-skipped when
- * the chosen rail offers only one option — see {@link applicableSteps} — so
- * a single-currency, link-only rail is two screens, not four.
+ * The classic wizard's steps. Every one of them is auto-skipped when it has
+ * only one possible answer — see {@link applicableSteps} — so a lone
+ * single-currency, link-only rail is ONE screen, not four.
  */
 const CHARGE_STEPS = ["provider", "currency", "method", "amount"] as const;
 /**
- * The payer flow's steps. It shares the rail/method choices — a buyer picks
- * how they want to pay too — and then swaps the merchant's "how much" for
- * the card form the buyer actually fills in.
+ * The payer flow's steps: the same choices a buyer genuinely has (which
+ * rail, which currency, which method) and nothing else.
+ *
+ * There is deliberately no confirmation screen at the end. Everything the
+ * payer needs — the QR, the checkout link, the deposit instructions — is
+ * what they came for, so the last CHOICE hands it straight over rather than
+ * asking them to press "Pay $X" first to be shown how to pay $X.
  */
-const PAY_STEPS = ["provider", "currency", "method", "card"] as const;
+const PAY_STEPS = ["provider", "currency", "method"] as const;
 type Step = (typeof CHARGE_STEPS)[number] | (typeof PAY_STEPS)[number];
 
 const STEP_LABEL_KEY: Record<Step, string> = {
@@ -770,7 +761,6 @@ const STEP_LABEL_KEY: Record<Step, string> = {
   currency: "stepCurrency",
   method: "stepMethod",
   amount: "stepAmount",
-  card: "stepCard",
 };
 
 interface ViewState {
@@ -778,38 +768,38 @@ interface ViewState {
   lang: Lang;
   /** Charge flow only — which wizard screen is showing. */
   step: Step;
-  /** `null` until the user picks a rail — nothing is pre-selected for them. */
+  /** `null` until the user picks a rail — nothing is pre-selected for them, unless there's only one to pick. */
   provider: string | null;
   currency: string;
   method: Method;
-  /** Charge flow only. The checkout flow takes its amount from the cart. */
+  /** Charge flow only. The checkout and payer flows take their amount from the cart. */
   amount: number | null;
   email: string;
-  /** Payer flow only — what the buyer types into the card form. Never leaves this process. */
-  card: { name: string; number: string; expiry: string; cvv: string };
   /** Set once a payment exists — swaps the view for the payment itself. */
   reference: string | null;
   error?: string;
 }
 
-/** Steps that actually have a choice to make, for this rail and this flow. */
+/**
+ * Steps that actually have a choice to make, for this rail and this flow.
+ *
+ * A step with ONE possible answer is not a question, so it never gets a
+ * screen: the answer is filled in and the wizard moves on. That covers the
+ * rail picker too — a run configured with a single rail (production with one
+ * set of credentials) shows the payment, not a list of one.
+ */
 function applicableSteps(state: ViewState): Step[] {
   const steps: readonly Step[] = state.flow === "pay" ? PAY_STEPS : CHARGE_STEPS;
-  // Before a rail is chosen there's nothing to narrow by, so the progress
-  // dots show the flow at full length and shrink once the choice is made.
-  if (!state.provider) return [...steps];
+  // Before a rail is chosen there's nothing to narrow the rest by, so the
+  // progress dots show the flow at full length and shrink once it is.
+  if (!state.provider) return steps.filter((step) => step !== "provider" || providers.length > 1);
   const provider = noa.provider(state.provider);
   return steps.filter((step) => {
+    if (step === "provider") return providers.length > 1;
     if (step === "currency") return currenciesFor(provider).length > 1;
     if (step === "method") return methodsFor(provider, state.currency).length > 1;
     return true;
   });
-}
-
-/** One card field off the wire, capped and coerced. */
-function str(card: unknown, key: string): string {
-  const value = (card as Record<string, unknown> | undefined)?.[key];
-  return typeof value === "string" ? value.slice(0, 40) : "";
 }
 
 function parseState(raw: unknown): ViewState {
@@ -817,12 +807,14 @@ function parseState(raw: unknown): ViewState {
   const lang = isLang(input.lang) ? input.lang : DEFAULT_LANG;
   const flow: Flow = input.flow === "checkout" ? "checkout" : input.flow === "pay" ? "pay" : "charge";
 
-  // Nothing is chosen for the user: with no rail picked yet, every
-  // downstream choice is still open and the wizard can only be on its first
-  // step. A stale name (a rail dropped between requests) falls back to null
-  // rather than to some other rail's settings.
+  // Nothing is chosen for the user — EXCEPT when there is nothing to choose:
+  // a run with a single rail has it selected from the start, which is what
+  // lets `applicableSteps` drop the picker entirely. A stale name (a rail
+  // dropped between requests) falls back the same way rather than to some
+  // other rail's settings.
+  const soleProvider = providers.length === 1 ? providers[0]!.name : null;
   const providerName =
-    typeof input.provider === "string" && providers.some((p) => p.name === input.provider) ? input.provider : null;
+    typeof input.provider === "string" && providers.some((p) => p.name === input.provider) ? input.provider : soleProvider;
   const provider = providerName ? noa.provider(providerName) : null;
 
   const currencies = currenciesFor(provider);
@@ -843,12 +835,6 @@ function parseState(raw: unknown): ViewState {
     method,
     amount,
     email: typeof input.email === "string" ? input.email.slice(0, 120) : "",
-    card: {
-      name: str(input.card, "name"),
-      number: str(input.card, "number"),
-      expiry: str(input.card, "expiry"),
-      cvv: str(input.card, "cvv"),
-    },
     reference: typeof input.reference === "string" && orders.has(input.reference) ? input.reference : null,
     error: typeof input.error === "string" ? input.error : undefined,
   };
@@ -876,22 +862,55 @@ const SECTION_TITLE =
   "font-size:12px;color:var(--pg-green-ink);text-transform:uppercase;letter-spacing:.14em;margin:0 0 12px";
 
 /**
- * The "≈ N USDC" line under a fiat total.
+ * Currencies a total is quoted ACROSS, beyond the one it's listed in.
  *
- * Uses the SDK's oracle, so it's a live rate rather than a decoration — and
- * it's allowed to fail: CoinGecko rate-limits anonymous callers, and a
- * checkout that can't render because a nice-to-have line didn't load would
- * be a worse demo than one without the line.
+ * A price only means something next to the money the reader actually holds,
+ * so every total says what it is in USDC and in each of the local
+ * currencies, and never repeats the one it's already denominated in.
+ *
+ * USD is deliberately NOT here: a USDC leg is already within a fraction of a
+ * cent of it, and "≈ 17.35 USDC · ≈ $17.35" spends a line on the same
+ * number twice.
  */
-async function cryptoLine(currency: string, amount: number, lang: Lang): Promise<string> {
+const QUOTE_CURRENCIES = [FiatCurrency.ARS, FiatCurrency.BRL] as const;
+
+/**
+ * The "≈ 12,34 USDC · ≈ R$ 65,20" line under a fiat total.
+ *
+ * Every figure goes through the SDK's oracle, so these are live rates rather
+ * than decoration: the fiat legs are converted THROUGH the USDC quote (fiat
+ * → USDC → other fiat) using the same `getRate` calls the payment itself
+ * would price on, which is why a stablecoin is the right hop — one rate per
+ * currency, all of them mid-market.
+ *
+ * The whole line is allowed to fail: CoinGecko rate-limits anonymous
+ * callers, and a checkout that can't render because a nice-to-have line
+ * didn't load would be a worse demo than one without the line. A leg that
+ * fails on its own just drops out.
+ */
+async function quoteLine(currency: string, amount: number, lang: Lang): Promise<string> {
+  const empty = `<div class="quote" id="quoteLine"></div>`;
+  if (!Number.isFinite(amount) || amount <= 0) return empty;
+
   let quote: CryptoQuote;
   try {
     quote = await noa.quoteCrypto({ amount, currency, asset: "USDC" });
   } catch {
-    return "";
+    return empty;
   }
-  const text = t(lang, "cryptoNote").replace("{amount}", quote.cryptoAmount.toFixed(2)).replace("{asset}", quote.asset);
-  return `<div class="crypto-note">${escapeHtml(text)}</div>`;
+
+  const legs = [`≈ ${quote.cryptoAmount.toFixed(2)} ${quote.asset}`];
+  for (const target of QUOTE_CURRENCIES) {
+    if (target === currency) continue;
+    try {
+      const rate = await noa.oracle.getRate(quote.asset, target);
+      legs.push(`≈ ${formatFiat(quote.cryptoAmount * rate, target)}`);
+    } catch {
+      // One unpriceable currency shouldn't cost the reader the others.
+    }
+  }
+
+  return `<div class="quote" id="quoteLine">${escapeHtml(legs.join(" · "))} <span class="quote-note">${escapeHtml(t(lang, "rateNote"))}</span></div>`;
 }
 
 // --- shared pieces ---------------------------------------------------------
@@ -987,8 +1006,20 @@ const STATUS_LABEL_KEY: Record<string, string> = {
   refunded: "refunded",
 };
 
-/** The payment itself: QR / link / deposit instructions, live status, details. Shared by both flows. */
-function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang): string {
+/** Every copyable row carries the reader's own word for "copy". */
+const localizeRows = (rows: DetailRowProps[], lang: Lang): DetailRowProps[] =>
+  rows.map((row) => (row.copyable ? { ...row, copyLabel: t(lang, "copy") } : row));
+
+/**
+ * The payment itself: QR / link / deposit instructions, live status, details.
+ * Shared by both flows.
+ *
+ * `layout` is what the two callers disagree on. On its own screen this is a
+ * desktop-width two-column form (details beside the QR, the checkout button
+ * spanning both); dropped into the storefront's right-hand column it's
+ * already half a page wide, so there it stays stacked.
+ */
+function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang, layout: "stacked" | "split" = "split"): string {
   const payment = order.payment;
   const state = status?.status ?? "pending";
   const usdc = isUsdc(order.provider);
@@ -999,10 +1030,13 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
         itemTitle={t(lang, "receiptTitle")}
         itemSubtitle={t(lang, "receiptSubtitle")}
         logoUrl={noa.provider(order.provider).logoUrl}
-        rows={[
-          { label: t(lang, "total"), value: formatFiat(payment.amount, payment.currency) },
-          ...paymentToDetailRows({ ...payment, status: "approved" }),
-        ]}
+        rows={localizeRows(
+          [
+            { label: t(lang, "total"), value: formatFiat(payment.amount, payment.currency) },
+            ...paymentToDetailRows({ ...payment, status: "approved" }),
+          ],
+          lang,
+        )}
         locale={lang}
       />,
     );
@@ -1031,14 +1065,18 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
   const view = renderToStaticMarkup(
     <ReceivePayment
       locale={lang}
+      layout={layout}
       title={t(lang, usdc ? "sendUsdcTitle" : "scanTitle")}
       amount={formatFiat(payment.amount, payment.currency)}
       statusLabel={t(lang, STATUS_LABEL_KEY[state] ?? "waiting")}
+      // Nothing has gone wrong while a payment is pending, so it gets the
+      // monochrome spinner rather than a colour that reads as a warning.
+      statusBusy={state === "pending"}
       statusColor={statusColor(state)}
       qr={payment.qrImage ? { src: payment.qrImage } : undefined}
       qrIsPaymentLink={payment.synthesizedQr && !usdc}
       paymentLink={payment.link}
-      rows={[...depositRows, ...paymentToDetailRows({ ...payment, status: state })]}
+      rows={localizeRows([...depositRows, ...paymentToDetailRows({ ...payment, status: state })], lang)}
     />,
   );
 
@@ -1064,20 +1102,28 @@ function renderPayment(order: DemoOrder, status: PaymentState | null, lang: Lang
  *
  * The dots count only the steps this rail actually asks for, so a
  * single-currency link-only rail shows two dots rather than four with two
- * that can never be reached.
+ * that can never be reached — and a flow that came down to ONE question
+ * drops the counter and the dots altogether, since "step 1 of 1" is a
+ * progress bar for a journey nobody is on.
  */
 function wizardShell(state: ViewState, body: string): string {
   const steps = applicableSteps(state);
   const index = Math.max(0, steps.indexOf(state.step));
-  const back = index > 0 ? `<button class="back" onclick="back()">${t(state.lang, "back")}</button>` : "<span></span>";
-  const dots = steps.map((_, i) => `<span class="dot${i === index ? " active" : ""}"></span>`).join("");
+  const stepped = steps.length > 1;
+  const back = stepped && index > 0 ? `<button class="back" onclick="back()">${t(state.lang, "back")}</button>` : "<span></span>";
+  const counter = stepped
+    ? `<span class="counter">${t(state.lang, "step")} ${index + 1} ${t(state.lang, "of")} ${steps.length}</span>`
+    : "";
+  const dots = stepped
+    ? `<div class="dots">${steps.map((_, i) => `<span class="dot${i === index ? " active" : ""}"></span>`).join("")}</div>`
+    : "";
 
   return `<div class="card">
     <div class="card-head">
       ${back}
-      <span class="counter">${t(state.lang, "step")} ${index + 1} ${t(state.lang, "of")} ${steps.length}</span>
+      ${counter}
     </div>
-    <div class="dots">${dots}</div>
+    ${dots}
     <h1>${t(state.lang, state.flow === "pay" ? "flowPay" : "flowCharge")}</h1>
     <p class="sub">${t(state.lang, state.flow === "pay" ? "subtitlePay" : "subtitleCharge")}</p>
     <div class="step-label">${t(state.lang, STEP_LABEL_KEY[state.step])}</div>
@@ -1096,67 +1142,20 @@ async function renderAmountStep(state: ViewState): Promise<string> {
     <input id="amount" type="number" min="0" step="0.01" value="${value}" class="input" />
     ${usdc ? "" : `<label class="field-label" style="margin-top:16px">${t(lang, "emailLabel")}</label>
     <input id="email" type="email" value="${escapeHtml(state.email)}" placeholder="${t(lang, "emailPlaceholder")}" class="input" />`}
-    ${await cryptoLine(state.currency, Number(value), lang)}
+    ${await quoteLine(state.currency, Number(value), lang)}
     ${error}
     <button id="payBtn" onclick="charge()" class="btn btn-primary btn-block" style="margin-top:22.4px">${t(lang, "chargeNow")}</button>`;
 }
 
 /**
- * The payer's screen: what a customer fills in, in the same stepped shell
- * the merchant flow uses.
+ * The payer's flow: the same picker screens the merchant sees, and then the
+ * payment itself.
  *
- * The card never leaves this process — it isn't sent to Mercado Pago, to the
- * bank, or anywhere else. On a rail with no credentials, submitting marks
- * the charge paid in that rail's local simulator, which lands the payment in
- * exactly the state a real one would; on a rail backed by a real account
- * there is nothing to fake, so it hands over the real checkout instead.
+ * There is no step after the last choice — see {@link PAY_STEPS}. Picking
+ * the method IS the submit: `pick` notices the wizard has run out of
+ * questions and creates the charge, so the payer lands on the QR/link
+ * instead of on a button that promises one.
  */
-function renderCardStep(state: ViewState): string {
-  const lang = state.lang;
-  const provider = noa.provider(state.provider!);
-  const total = cartTotal(state.currency);
-  const error = state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : "";
-
-  // A rail this demo can't settle locally can't be "paid" from here.
-  if (!isMockBacked(provider.name)) {
-    return `<p class="sub" style="text-align:left">${t(lang, "payReal")}</p>
-      ${error}
-      <button id="payBtn" onclick="payNow()" class="btn btn-primary btn-block">${t(lang, "payNowCard").replace("{amount}", formatFiat(total, state.currency))}</button>`;
-  }
-
-  // USDC has no card: the payer sends a transfer, so the charge is created
-  // and the transfer screen takes over from here.
-  if (isUsdc(provider.name)) {
-    return `<p class="sub" style="text-align:left">${t(lang, "methodTransferHint")}</p>
-      ${error}
-      <button id="payBtn" onclick="payNow()" class="btn btn-primary btn-block">${t(lang, "payNowCard").replace("{amount}", formatFiat(total, state.currency))}</button>`;
-  }
-
-  const summary = renderToStaticMarkup(
-    <SummaryRow label={t(lang, "amountToPay")} value={formatFiat(total, state.currency)} size={18} weight={600} />,
-  );
-
-  return `${summary}
-    <div class="rule"></div>
-    <label class="field-label">${t(lang, "cardName")}</label>
-    <input id="cardName" class="input" value="${escapeHtml(state.card.name)}" placeholder="${t(lang, "cardNamePh")}" autocomplete="off" />
-    <label class="field-label" style="margin-top:12px">${t(lang, "cardNumber")}</label>
-    <input id="cardNumber" class="input" value="${escapeHtml(state.card.number)}" placeholder="4509 9535 6623 3704" inputmode="numeric" autocomplete="off" />
-    <div class="row2" style="margin-top:12px">
-      <div>
-        <label class="field-label">${t(lang, "cardExpiry")}</label>
-        <input id="cardExpiry" class="input" value="${escapeHtml(state.card.expiry)}" placeholder="11/30" autocomplete="off" />
-      </div>
-      <div>
-        <label class="field-label">${t(lang, "cardCvv")}</label>
-        <input id="cardCvv" class="input" value="${escapeHtml(state.card.cvv)}" placeholder="123" autocomplete="off" />
-      </div>
-    </div>
-    ${error}
-    <button id="payBtn" onclick="payNow()" class="btn btn-primary btn-block" style="margin-top:20px">${t(lang, "payNowCard").replace("{amount}", formatFiat(total, state.currency))}</button>
-    <p class="note" style="margin-top:16px"><span style="font-size:11.5px;color:var(--pg-faint);line-height:1.65">${t(lang, "payingHint")}</span></p>`;
-}
-
 async function renderPayFlow(state: ViewState): Promise<string> {
   const order = state.reference ? orders.get(state.reference) : undefined;
   if (order) {
@@ -1167,8 +1166,6 @@ async function renderPayFlow(state: ViewState): Promise<string> {
       return wizardShell(state, currencyRows(state, "pick"));
     case "method":
       return wizardShell(state, methodRows(state, "pick"));
-    case "card":
-      return wizardShell(state, renderCardStep(state));
     default:
       return wizardShell(state, providerCards(state, "pick"));
   }
@@ -1198,7 +1195,12 @@ async function renderOrderColumn(currency: string, lang: Lang): Promise<string> 
   const rows = cartFor(currency)
     .map((item) =>
       renderToStaticMarkup(
-        <CartItemRow name={item.name[lang]} qty={item.qty} price={formatFiat(item.price * item.qty, currency)} />,
+        <CartItemRow
+          name={item.name[lang]}
+          qty={item.qty}
+          qtyLabel={t(lang, "qtyLabel")}
+          price={formatFiat(item.price * item.qty, currency)}
+        />,
       ),
     )
     .join("");
@@ -1215,7 +1217,7 @@ async function renderOrderColumn(currency: string, lang: Lang): Promise<string> 
     <div class="stack">${rows}</div>
     <div class="rule"></div>
     ${summary}
-    ${await cryptoLine(currency, total, lang)}
+    ${await quoteLine(currency, total, lang)}
   </section>`;
 }
 
@@ -1226,14 +1228,19 @@ function renderCheckoutColumn(state: ViewState): string {
   const currencyPicker = currencies.length > 1
     ? `<h2 style="${SECTION_TITLE};margin-top:24px">${t(lang, "stepCurrency")}</h2>${currencyRows(state, "set")}`
     : "";
+  // Same rule as the wizard: a list of one isn't a choice. With a single
+  // rail configured the storefront just shows how to pay on it.
+  const providerPicker = providers.length > 1 || DISABLED_PROVIDER_EXAMPLES.length > 0
+    ? `<h2 style="${SECTION_TITLE}">${t(lang, "payWith")}</h2>${providerCards(state, "set")}`
+    : "";
+  const methodPicker = methodsFor(state.provider ? noa.provider(state.provider) : null, state.currency).length > 1
+    ? `<h2 style="${SECTION_TITLE};margin-top:24px">${t(lang, "howToPay")}</h2>${methodRows(state, "set")}`
+    : "";
 
-  return `<section class="col">
-    <h2 style="${SECTION_TITLE}">${t(lang, "payWith")}</h2>
-    ${providerCards(state, "set")}
+  return `<section class="col col--pay">
+    ${providerPicker}
     ${currencyPicker}
-
-    <h2 style="${SECTION_TITLE};margin-top:24px">${t(lang, "howToPay")}</h2>
-    ${methodRows(state, "set")}
+    ${methodPicker}
 
     <label class="field-label" style="margin-top:24px">${t(lang, "emailLabel")}</label>
     <input id="email" type="email" value="${escapeHtml(state.email)}" placeholder="${t(lang, "emailPlaceholder")}" class="input" style="margin-bottom:16.8px" />
@@ -1247,7 +1254,7 @@ async function renderCheckoutFlow(state: ViewState): Promise<string> {
   const order = state.reference ? orders.get(state.reference) : undefined;
   const currency = order ? order.payment.currency : state.currency;
   const right = order
-    ? `<section class="col">${renderPayment(order, await readStatus(order).catch(() => null), state.lang)}</section>`
+    ? `<section class="col col--pay">${renderPayment(order, await readStatus(order).catch(() => null), state.lang, "stacked")}</section>`
     : renderCheckoutColumn(state);
   return `${await renderOrderColumn(currency, state.lang)}${right}`;
 }
@@ -1268,21 +1275,89 @@ async function reply(state: ViewState): Promise<{ html: string; state: ViewState
 // Actions
 // ---------------------------------------------------------------------------
 
+/**
+ * Create the payment and land on it. The one call the whole demo exists to
+ * show, shared by every flow that reaches it — the merchant's "create the
+ * charge" button, the storefront's "Pay $X", and the payer flow's last
+ * pick, which submits itself.
+ */
+async function createOrder(state: ViewState, amount: number): Promise<{ html: string; state: ViewState }> {
+  const lang = state.lang;
+  // "No rail chosen" is a real state a request can arrive in — the wizard
+  // just can't reach it, since its first step is the picker (or the rail was
+  // filled in for the user because there's only one).
+  if (!state.provider) return reply({ ...state, error: t(lang, "providerRequired") });
+  const provider = noa.provider(state.provider);
+  const email = state.email.trim();
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return reply({ ...state, error: t(lang, "amountRequired") });
+  }
+  // The email is OPTIONAL on every rail. Mercado Pago needs some payer
+  // address for a PIX charge, and each account carries a `defaultPayerEmail`
+  // for exactly that, so leaving the field blank is a supported choice
+  // rather than a validation to fail on.
+
+  const flowKey = state.flow === "checkout" ? "flowCheckout" : state.flow === "pay" ? "flowPay" : "flowCharge";
+  try {
+    const payment = await noa.createPayment({
+      provider: provider.name,
+      amount,
+      currency: state.currency,
+      method: state.method,
+      description: `${t(lang, "brand")} — ${t(lang, flowKey)}`,
+      payer: email ? { email } : undefined,
+    });
+    orders.set(payment.reference, { payment, provider: provider.name, email });
+    console.log(`payment created [${provider.name}] ${payment.reference} → ${payment.method} ${payment.link ?? payment.deposit?.amount ?? ""}`);
+    return reply({ ...state, reference: payment.reference, error: undefined });
+  } catch (error) {
+    console.error("createPayment failed:", error);
+    return reply({ ...state, error: String((error as Error).message ?? error) });
+  }
+}
+
+/** The payer pays the cart; the merchant names their own figure. */
+const amountFor = (state: ViewState): number =>
+  state.flow === "charge" ? Number(state.amount) : cartTotal(state.currency);
+
 const actions: Record<string, (payload: Record<string, unknown>) => Promise<unknown>> = {
-  /** Re-render as-is — language, theme, flow switch. */
-  view: async (payload) => {
-    const state = parseState(payload);
-    // Switching flows always starts clean: a half-finished wizard doesn't
-    // mean anything on the checkout screen, and vice versa.
-    return reply({ ...state, step: "provider", reference: null, error: undefined });
+  /**
+   * Re-render as-is — language, theme.
+   *
+   * Deliberately preserves the whole state, payment included: switching
+   * language while a QR is on screen re-renders that QR in the new language
+   * rather than throwing away the charge behind it. Starting over is what
+   * `flow` and the "start over" button are for.
+   */
+  view: async (payload) => reply(parseState(payload)),
+
+  /**
+   * Switch flow. Always starts clean: a half-finished wizard doesn't mean
+   * anything on the checkout screen, and vice versa.
+   *
+   * The payer flow can land with nothing left to ask (one rail, one
+   * currency, one method), and in that case the "wizard" is the payment
+   * itself — so it's created here rather than showing a screen whose only
+   * content is a button.
+   */
+  flow: async (payload) => {
+    const state = { ...parseState(payload), step: "provider" as Step, reference: null, error: undefined };
+    if (state.flow === "pay" && applicableSteps(state).length === 0) return createOrder(state, amountFor(state));
+    return reply(state);
   },
 
-  /** Charge flow: apply a choice, then advance to the next step that has a question. */
+  /**
+   * Wizard flows: apply a choice, then advance to the next step that has a
+   * question — or, in the payer flow, straight to the payment when there
+   * isn't one. The merchant flow always has `amount` left to ask.
+   */
   pick: async (payload) => {
     const field = String(payload.field ?? "");
     const value = payload.value;
     const state = parseState({ ...payload, [field]: value });
     const next = nextStep(state);
+    if (!next && state.flow === "pay") return createOrder({ ...state, error: undefined }, amountFor(state));
     return reply({ ...state, step: next ?? state.step, error: undefined });
   },
 
@@ -1297,89 +1372,23 @@ const actions: Record<string, (payload: Record<string, unknown>) => Promise<unkn
     return reply({ ...state, step: previousStep(state) ?? state.step, error: undefined });
   },
 
-  /** Create the payment. This is the one call the whole demo exists to show. */
-  charge: async (payload) => {
+  /**
+   * Re-price the amount on screen, on demand.
+   *
+   * Its own endpoint because the client only asks once the figure has SAT
+   * STILL for a few seconds: quoting every keystroke would spend a CoinGecko
+   * call per digit typed, for a number the payer is still in the middle of
+   * writing.
+   */
+  quote: async (payload) => {
     const state = parseState(payload);
-    const lang = state.lang;
-    // Nothing is pre-selected, so "no rail chosen" is a real state a request
-    // can arrive in — the wizard just can't reach it, since its first step is
-    // the picker.
-    if (!state.provider) return reply({ ...state, error: t(lang, "providerRequired") });
-    const provider = noa.provider(state.provider);
-    const email = state.email.trim();
-
-    const amount = state.flow === "checkout" ? cartTotal(state.currency) : Number(state.amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return reply({ ...state, error: t(lang, "amountRequired") });
-    }
-    // The email is OPTIONAL on every rail. Mercado Pago needs some payer
-    // address for a PIX charge, and each account carries a
-    // `defaultPayerEmail` for exactly that, so leaving the field blank is a
-    // supported choice rather than a validation to fail on.
-
-    try {
-      const payment = await noa.createPayment({
-        provider: provider.name,
-        amount,
-        currency: state.currency,
-        method: state.method,
-        description: `${t(lang, "brand")} — ${t(lang, state.flow === "checkout" ? "flowCheckout" : "flowCharge")}`,
-        payer: email ? { email } : undefined,
-      });
-      orders.set(payment.reference, { payment, provider: provider.name, email });
-      console.log(`payment created [${provider.name}] ${payment.reference} → ${payment.method} ${payment.link ?? payment.deposit?.amount ?? ""}`);
-      return reply({ ...state, reference: payment.reference, error: undefined });
-    } catch (error) {
-      console.error("createPayment failed:", error);
-      return reply({ ...state, error: String((error as Error).message ?? error) });
-    }
+    return { html: await quoteLine(state.currency, Number(state.amount), state.lang) };
   },
 
-  /**
-   * The payer submitting the form.
-   *
-   * Creates the charge the merchant would have created, then — only on a
-   * rail with no credentials — settles it in that rail's local simulator.
-   * The card is validated for shape and then dropped: it is never sent
-   * anywhere, and this demo has no way to charge one for real.
-   */
-  payNow: async (payload) => {
+  /** Create the payment — the merchant's button, and the storefront's. */
+  charge: async (payload) => {
     const state = parseState(payload);
-    const lang = state.lang;
-    if (!state.provider) return reply({ ...state, error: t(lang, "providerRequired") });
-    const provider = noa.provider(state.provider);
-    const mock = isMockBacked(provider.name);
-    const card = state.card;
-
-    if (mock && !isUsdc(provider.name)) {
-      const filled = card.name.trim() && card.number.trim() && card.expiry.trim() && card.cvv.trim();
-      if (!filled) return reply({ ...state, error: t(lang, "cardRequired") });
-    }
-
-    try {
-      const payment = await noa.createPayment({
-        provider: provider.name,
-        amount: cartTotal(state.currency),
-        currency: state.currency,
-        method: state.method,
-        description: `${t(lang, "brand")} — ${t(lang, "flowPay")}`,
-        payer: card.name.trim() ? { name: card.name.trim() } : undefined,
-      });
-      orders.set(payment.reference, { payment, provider: provider.name, email: "" });
-
-      // Only a simulator can be told a payment happened. A real account has
-      // to be paid for real, and the payment view hands over its checkout.
-      if (mock) {
-        if (isUsdc(provider.name)) usdcMock.pay(payment.reference, payment.deposit?.amount ?? "0");
-        else if (isMacro(provider.name)) macroMock.pay(payment.id);
-        else mp.pay(payment.id);
-      }
-      console.log(`payer checkout [${provider.name}] ${payment.reference}${mock ? " → settled in the local simulator" : " → awaiting a real payment"}`);
-      return reply({ ...state, reference: payment.reference, error: undefined });
-    } catch (error) {
-      console.error("payNow failed:", error);
-      return reply({ ...state, error: String((error as Error).message ?? error) });
-    }
+    return createOrder(state, amountFor(state));
   },
 
   /** Poll: asks the rail, re-renders when the answer changed. */
@@ -1536,19 +1545,12 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
 // noa-pay/react components, server-rendered per request above)
 // ---------------------------------------------------------------------------
 
-/** Nothing pre-selected: the first screen is the picker, with no rail chosen. */
-const INITIAL_STATE: ViewState = {
-  flow: "charge",
-  lang: DEFAULT_LANG,
-  step: "provider",
-  provider: null,
-  currency: currenciesFor(null)[0]!,
-  method: methodsFor(null, currenciesFor(null)[0]!)[0]!,
-  amount: null,
-  email: "",
-  card: { name: "", number: "", expiry: "", cvv: "" },
-  reference: null,
-};
+/**
+ * Nothing pre-selected: the first screen is the picker, with no rail chosen
+ * — unless there's only one, which `parseState` fills in and
+ * `applicableSteps` then skips past.
+ */
+const INITIAL_STATE: ViewState = parseState({ flow: "charge", lang: DEFAULT_LANG, step: "provider" });
 const INITIAL_VIEW = await renderView(INITIAL_STATE);
 
 /** Inline SVG, not emoji — an emoji renders as a different glyph on every platform and can't take the page's colors. */
@@ -1559,6 +1561,7 @@ const ICON_FLOWS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const ICON_CHARGE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5.5" width="19" height="13" rx="3"/><path d="M2.5 10h19M6 14.5h3"/></svg>`;
 const ICON_CARD = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M2.5 9.5h19M6 15h4"/></svg>`;
 const ICON_STORE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19V9.5"/><path d="M3 6.5 4.6 3.5h14.8L21 6.5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0Z"/></svg>`;
+const ICON_CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>`;
 
 const LANG_JSON = JSON.stringify(
   (["en", "es", "pt"] as Lang[]).map((lang) => ({
@@ -1573,7 +1576,9 @@ const LANG_JSON = JSON.stringify(
     flowCheckout: t(lang, "flowCheckout"),
     flowCheckoutHint: t(lang, "flowCheckoutHint"),
     chooseFlow: t(lang, "chooseFlow"),
-    paying: t(lang, "paying"),
+    preparing: t(lang, "preparing"),
+    quoting: t(lang, "quoting"),
+    copied: t(lang, "copied"),
   })),
 );
 
@@ -1617,6 +1622,11 @@ const PAGE = /* html */ `<!doctype html>
     --pg-green-ink: #3f8d63;
     --pg-green-wash: rgba(127, 214, 162, 0.12);
     --pg-green-wash-soft: rgba(127, 214, 162, 0.07);
+
+    /* One measure for the header and the panel under it, so the two always
+       line up. Wide enough that a two-column payment form and a storefront
+       get most of the screen; not so wide that a line of copy runs away. */
+    --pg-max: 1160px;
 
     --pg-radius: 8px;        /* buttons, pills, code */
     --pg-radius-card: 14px;  /* cards and panels */
@@ -1671,7 +1681,7 @@ const PAGE = /* html */ `<!doctype html>
   img { display: block; max-width: 100%; }
 
   header {
-    max-width: 1080px; margin: 0 auto 24px; display: flex; align-items: center;
+    max-width: var(--pg-max); margin: 0 auto 24px; display: flex; align-items: center;
     justify-content: space-between; gap: 20px; flex-wrap: wrap;
   }
   /* The wordmark: the brand glyph IS the O of NOAPAY, set between the N and
@@ -1685,14 +1695,27 @@ const PAGE = /* html */ `<!doctype html>
   /* Sized in em units, at Poppins' cap height — the mark stands in for the O of
      NOA, so it has to match the capitals around it rather than a fixed pixel
      size that drifts the moment the font size changes. */
-  .brand img { width: 0.72em; height: 0.72em; margin: 0 0.06em; }
+  /* The mark ships as flat near-white / near-black artwork, which next to
+     Poppins at 600 reads a shade washed out. 'saturate' on top of a small
+     contrast push is what puts the colour back without touching the files. */
+  .brand img {
+    width: 0.78em; height: 0.78em; margin: 0 0.06em;
+    filter: saturate(1.6) contrast(1.18);
+  }
   /* Two files, not one tinted asset: the mark carries its own light and dark
      artwork, so each theme shows the one drawn for it. */
   .brand .on-dark { display: none; }
   html[data-theme="dark"] .brand .on-dark { display: block; }
   html[data-theme="dark"] .brand .on-light { display: none; }
   .brand .sep { color: var(--pg-border); font-weight: 400; }
-  .brand .demo { color: var(--pg-faint); font-weight: 400; letter-spacing: 0.06em; }
+  /* "Demo" is a status, not a footnote — it takes the accent as a pill
+     instead of receding into the faintest grey on the page. */
+  .brand .demo {
+    color: var(--pg-green-ink); font-weight: 500; font-size: 0.62em; letter-spacing: 0.14em;
+    text-transform: uppercase; padding: 0.28em 0.7em; border-radius: 999px;
+    background: var(--pg-green-wash); border: 1px solid var(--pg-green-edge);
+    line-height: 1;
+  }
   .tools { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 
   /* Both chrome controls: 34px tall, transparent, hairline border, taking
@@ -1729,23 +1752,34 @@ const PAGE = /* html */ `<!doctype html>
   .menu li.active { color: var(--pg-green-ink); }
 
   main {
-    max-width: 1080px; margin: 0 auto; background: var(--pg-surface);
+    max-width: var(--pg-max); margin: 0 auto; background: var(--pg-surface);
     border: 1px solid var(--pg-border); border-radius: var(--pg-radius-card);
     box-shadow: var(--pg-shadow); overflow: hidden;
+    transition: max-width 260ms ease;
   }
+  /* Three widths, one per kind of screen: a picker is a column of choices, a
+     storefront and a payment form are both two-column layouts that want the
+     page. */
   main.narrow { max-width: 560px; }
   #view { transition: opacity .18s ease, transform .18s ease; }
   #view.swap { opacity: 0; transform: translateY(6px); }
-  #view.checkout { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+  /* 'stretch', not 'start': the order column carries its own background, and
+     a column that stops short of its neighbour reads as a rendering bug
+     rather than as "there was less to say on this side". */
+  #view.checkout { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }
   .col { padding: clamp(20px, 3vw, 26px); min-width: 0; }
   .col--order { background: var(--pg-code); border-right: 1px solid var(--pg-border); }
-  @media (max-width: 820px) {
+  @media (max-width: 900px) {
     #view.checkout { grid-template-columns: 1fr; }
     .col--order { border-right: none; border-bottom: 1px solid var(--pg-border); }
   }
 
   .card { padding: clamp(22px, 3.5vw, 30px); }
+  /* The payment screen is a form, not a receipt slip: it gets the panel's
+     full width so the details and the QR can sit side by side. */
+  .card--payment { padding: clamp(22px, 3.5vw, 34px); }
   .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .card-head:empty, .card-head:has(> span:only-child:empty) { margin-bottom: 0; }
   .card h1 {
     font-size: clamp(21px, 3vw, 26px); font-weight: 500; line-height: 1.15;
     margin: 0 0 6px; text-align: center; letter-spacing: -0.02em; text-wrap: balance;
@@ -1776,7 +1810,19 @@ const PAGE = /* html */ `<!doctype html>
   .pickable:hover { transform: translateY(-3px); box-shadow: var(--pg-shadow-hover); }
   .pickable:active { transform: none; }
   .field-label { display: block; font-size: 12px; color: var(--pg-muted); margin-bottom: 6px; }
-  .crypto-note { font-size: 11.5px; color: var(--pg-faint); text-align: right; margin-top: 10px; }
+
+  /* The same total in the other three currencies. '.stale' is what a figure
+     looks like while its replacement is in flight — dimmed, never blank, so
+     the layout doesn't jump and the old number stays readable until the new
+     one lands. */
+  .quote {
+    font-size: 11.5px; color: var(--pg-faint); text-align: right; margin-top: 10px;
+    line-height: 1.7; min-height: 1.7em; transition: opacity 200ms ease;
+  }
+  .quote:empty { margin-top: 0; min-height: 0; }
+  .quote.stale { opacity: 0.45; }
+  .quote-note { opacity: 0.75; }
+
   .error { color: #c2536a; font-size: 12.5px; line-height: 1.65; margin: 12px 0 0; }
   .warn {
     margin: 12px 0 0; padding: 10px 12px; border-radius: var(--pg-radius);
@@ -1864,6 +1910,84 @@ const PAGE = /* html */ `<!doctype html>
   .fab li.active { color: var(--pg-green-ink); }
   .fab li.active svg { color: var(--pg-green-ink); }
   .fab li small { display: block; font-size: 11px; color: var(--pg-faint); line-height: 1.5; }
+
+  /* =====================================================================
+     Interaction for the SDK components.
+     ---------------------------------------------------------------------
+     'noa-pay/react' styles itself inline (one file per component, no
+     stylesheet to ship), and an inline style can't express ':hover'. So the
+     components expose their state as classes and data attributes, and the
+     page — this one, or any host — decides what hovering means. Everything
+     below is the landing's own interaction language: a mint wash, a green
+     edge, a 1px lift.
+     ===================================================================== */
+
+  /* Rail cards and option rows: the whole row is the hit target, so the
+     whole row answers.
+
+     Every background and border below is '!important' for one reason: the
+     property it overrides is set INLINE by the component (that's how the kit
+     ships with no stylesheet), and an inline declaration outranks any
+     selector. This is the documented way to re-skin these. */
+  .noa-method-card:not([data-noa-disabled]) { transition: background 180ms ease; }
+  .pickable:hover .noa-method-card:not([data-noa-disabled]),
+  .noa-method-card:not([data-noa-disabled]):hover { background: var(--pg-green-wash-soft) !important; }
+  .noa-method-card[data-noa-selected] { background: var(--pg-green-wash) !important; }
+  .noa-option-row:hover { border-color: var(--pg-green-edge) !important; background: var(--pg-green-wash-soft) !important; }
+  .noa-option-row[data-noa-selected] { border-color: var(--pg-green-edge) !important; background: var(--pg-green-wash) !important; }
+
+  /* The payment-link button and the receipt's print/share pair. */
+  .noa-pay-link:hover:not([aria-disabled]) { transform: translateY(-1px); box-shadow: var(--pg-shadow-hover); filter: brightness(1.08); }
+  .noa-pay-link:active:not([aria-disabled]) { transform: none; }
+  .noa-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+  .noa-btn--soft:hover { filter: none; background: var(--pg-green-wash) !important; color: var(--pg-green-ink) !important; }
+  .noa-btn:active { transform: none; }
+  .noa-copy-code:hover { filter: brightness(1.06); }
+
+  /* Copy buttons. The listener sets data-copied; these two rules are what
+     make that visible — the clipboard swaps for a tick, in the accent, and
+     '!important' because the hidden icon carries an inline display:none so
+     that a page wiring up NO css still shows exactly one glyph. */
+  .noa-copy:hover { color: var(--pg-green-ink) !important; background: var(--pg-green-wash) !important; }
+  .noa-copy[data-copied] { color: var(--pg-green-ink) !important; }
+  .noa-copy[data-copied] .noa-copy-idle { display: none !important; }
+  .noa-copy[data-copied] .noa-copy-done { display: block !important; }
+
+  /* Anything else clickable that isn't one of the above. */
+  a:hover { text-decoration-color: var(--pg-green-edge); }
+  [role="button"] { cursor: pointer; }
+
+  /* The "copied" confirmation. A toast rather than only the tick, because
+     the tick sits at the far right of a detail row and the eye is on the
+     value that was just copied, not on the button. */
+  .toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px);
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 15px; border-radius: 999px;
+    background: var(--pg-surface); border: 1px solid var(--pg-green-edge); color: var(--pg-green-ink);
+    box-shadow: var(--pg-shadow); font-size: 12.5px; letter-spacing: 0.02em;
+    opacity: 0; pointer-events: none; z-index: 60;
+    transition: opacity 200ms ease, transform 200ms ease;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast svg { width: 14px; height: 14px; }
+
+  /* --- responsive ----------------------------------------------------- */
+  @media (max-width: 640px) {
+    body { padding: 16px 14px 92px; }
+    header { margin-bottom: 18px; gap: 12px; }
+    .brand { font-size: 16px; }
+    main.narrow { max-width: 100%; }
+    .card, .card--payment { padding: 20px 16px; }
+    .col { padding: 20px 16px; }
+    .row2 { grid-template-columns: 1fr; }
+    .fab { right: 14px; bottom: 14px; }
+    .fab ul { min-width: min(252px, calc(100vw - 36px)); }
+    .toast { bottom: 84px; }
+  }
+  @media (max-width: 380px) {
+    .tools { width: 100%; justify-content: flex-end; }
+  }
 </style>
 </head>
 <body>
@@ -1871,7 +1995,6 @@ const PAGE = /* html */ `<!doctype html>
   <div class="brand">
     <span class="word">N<img class="on-light" src="/assets/logo/noapay-black.png" alt="O" /><img class="on-dark" src="/assets/logo/noapay-white.png" alt="O" />A</span>
     <span>Pay</span>
-    <span class="sep">|</span>
     <span class="demo">Demo</span>
   </div>
   <div class="tools">
@@ -1897,6 +2020,8 @@ const PAGE = /* html */ `<!doctype html>
   </ul>
   <button onclick="toggleMenu(event,'fab')" aria-label="Switch flow">${ICON_FLOWS}</button>
 </div>
+
+<div class="toast" id="toast" role="status" aria-live="polite">${ICON_CHECK}<span id="toastText"></span></div>
 
 <script>
   var LANGS = ${LANG_JSON};
@@ -1930,13 +2055,16 @@ const PAGE = /* html */ `<!doctype html>
     setTimeout(function () {
       view.innerHTML = result.html;
       view.className = state.flow === 'checkout' ? 'checkout' : '';
-      shell.className = state.flow === 'checkout' ? '' : 'narrow';
+      // A picker is one column of choices and stays narrow. A storefront and
+      // a payment screen are both two-column layouts, so they get the page.
+      shell.className = (state.flow === 'checkout' || state.reference) ? '' : 'narrow';
       bindInputs();
     }, 160);
   }
 
   /** The amount/email fields live inside the swapped markup, so they're re-bound after every paint. */
   function bindInputs() {
+    cancelQuote();
     var email = document.getElementById('email');
     if (email) {
       email.value = state.email || '';
@@ -1945,33 +2073,60 @@ const PAGE = /* html */ `<!doctype html>
     var amount = document.getElementById('amount');
     if (amount) {
       if (state.amount != null) amount.value = state.amount;
-      amount.addEventListener('input', function () { state.amount = amount.value === '' ? null : Number(amount.value); });
+      amount.addEventListener('input', function () {
+        state.amount = amount.value === '' ? null : Number(amount.value);
+        scheduleQuote();
+      });
     }
-    ['name', 'number', 'expiry', 'cvv'].forEach(function (f) {
-      var el = document.getElementById('card' + f.charAt(0).toUpperCase() + f.slice(1));
-      if (!el) return;
-      el.value = state.card[f] || '';
-      el.addEventListener('input', function () { state.card[f] = el.value; });
-    });
+  }
+
+  // --- the quote line ------------------------------------------------------
+  //
+  // Re-priced only once the amount has SAT STILL for QUOTE_DELAY. Typing
+  // "17500" is five values, four of which nobody meant; quoting each would
+  // spend four CoinGecko calls to render numbers that are gone before they
+  // arrive. The old figure stays on screen, dimmed, until the new one lands.
+
+  var QUOTE_DELAY = 3000;
+  var quoteTimer = null;
+
+  function cancelQuote() {
+    if (quoteTimer) { clearTimeout(quoteTimer); quoteTimer = null; }
+  }
+
+  function scheduleQuote() {
+    cancelQuote();
+    var line = document.getElementById('quoteLine');
+    if (line) line.classList.add('stale');
+    quoteTimer = setTimeout(function () {
+      quoteTimer = null;
+      post('quote').then(function (r) {
+        var el = document.getElementById('quoteLine');
+        if (!el || !r || typeof r.html !== 'string') return;
+        el.outerHTML = r.html;
+      }).catch(function () {
+        var el = document.getElementById('quoteLine');
+        if (el) el.classList.remove('stale');
+      });
+    }, QUOTE_DELAY);
+  }
+
+  /**
+   * Paint, and start polling if the answer came back with a payment on it.
+   *
+   * The payer flow's last pick creates the charge on the spot (there is no
+   * confirmation step), so any action can be the one that lands on a
+   * payment — not just the buttons that say so.
+   */
+  function landed(r) {
+    if (r && r.state && r.state.reference) startPolling();
+    paint(r);
   }
 
   function refresh() { post('view').then(paint); }
-  function pick(field, value) { post('pick', { field: field, value: value }).then(paint); }
+  function pick(field, value) { post('pick', { field: field, value: value }).then(landed); }
   function set(field, value) { post('set', { field: field, value: value }).then(paint); }
-  function back() { post('back').then(paint); }
-
-  function payNow() {
-    ['name', 'number', 'expiry', 'cvv'].forEach(function (f) {
-      var el = document.getElementById('card' + f.charAt(0).toUpperCase() + f.slice(1));
-      if (el) state.card[f] = el.value;
-    });
-    var btn = document.getElementById('payBtn');
-    if (btn) { btn.disabled = true; btn.textContent = lang().paying; }
-    post('payNow').then(function (r) {
-      if (r.state && r.state.reference) startPolling();
-      paint(r);
-    }).catch(function () { if (btn) btn.disabled = false; });
-  }
+  function back() { stopPolling(); post('back').then(paint); }
 
   function charge() {
     var amount = document.getElementById('amount');
@@ -1979,18 +2134,15 @@ const PAGE = /* html */ `<!doctype html>
     var email = document.getElementById('email');
     if (email) state.email = email.value;
 
+    cancelQuote();
     var btn = document.getElementById('payBtn');
     if (btn) { btn.disabled = true; btn.textContent = lang().creating; }
-    post('charge').then(function (r) {
-      if (r.state && r.state.reference) startPolling();
-      paint(r);
-    }).catch(function () { if (btn) btn.disabled = false; });
+    post('charge').then(landed).catch(function () { if (btn) btn.disabled = false; });
   }
 
   function reset() {
     stopPolling();
-    state.reference = null;
-    refresh();
+    post('flow').then(landed);
   }
 
   function simulate() { post('simulate').then(paint); }
@@ -2011,10 +2163,14 @@ const PAGE = /* html */ `<!doctype html>
 
   function setFlow(flow) {
     stopPolling();
+    cancelQuote();
     state.flow = flow;
     document.getElementById('fab').classList.remove('open');
     markActiveFlow();
-    refresh();
+    // 'flow', not 'view': switching flows is the one re-render that starts
+    // over. 'view' now keeps the payment on screen, which is what makes the
+    // language and theme switches non-destructive.
+    post('flow').then(landed);
   }
   function markActiveFlow() {
     ['charge', 'pay', 'checkout'].forEach(function (f) {
@@ -2085,13 +2241,62 @@ const PAGE = /* html */ `<!doctype html>
     applyTheme(saved ? saved === 'dark' : true);
   })();
 
-  // The "copy" buttons DetailRow renders are plain markup (this page is
-  // server-rendered, never hydrated), so one delegated listener wires them all.
+  // --- copy / print / share ------------------------------------------------
+  //
+  // The buttons DetailRow and PaymentConfirmation render are plain markup
+  // (this page is server-rendered, never hydrated), so one delegated
+  // listener wires them all.
+
+  var toastTimer = null;
+
+  /** Confirm an action that leaves no trace of its own. */
+  function toast(message) {
+    var el = document.getElementById('toast');
+    document.getElementById('toastText').textContent = message;
+    el.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 1800);
+  }
+
+  /**
+   * Copy, whatever the page is being served over.
+   *
+   * 'navigator.clipboard' only exists in a secure context — localhost counts,
+   * but the same demo opened from a phone on the LAN (plain http over an IP)
+   * doesn't, and a copy button that silently does nothing there is worse
+   * than no button. The textarea is the fallback that still works.
+   */
+  function writeClipboard(value) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(value);
+    return new Promise(function (resolve, reject) {
+      var field = document.createElement('textarea');
+      field.value = value;
+      field.setAttribute('readonly', '');
+      field.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(field);
+      field.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(field);
+      ok ? resolve() : reject(new Error('copy failed'));
+    });
+  }
+
+  /** Tick on the button, toast under the page — the eye is on the value, not the icon. */
+  function copyFrom(btn) {
+    writeClipboard(btn.getAttribute('data-copy-value') || '').then(function () {
+      btn.setAttribute('data-copied', '');
+      if (btn.noaCopyTimer) clearTimeout(btn.noaCopyTimer);
+      btn.noaCopyTimer = setTimeout(function () { btn.removeAttribute('data-copied'); }, 1800);
+      toast(lang().copied);
+    }).catch(function () {});
+  }
+
   document.addEventListener('click', function (event) {
     var btn = event.target.closest ? event.target.closest('[data-noa-action]') : null;
     if (!btn) return;
     var action = btn.getAttribute('data-noa-action');
-    if (action === 'copy' && navigator.clipboard) navigator.clipboard.writeText(btn.getAttribute('data-copy-value') || '');
+    if (action === 'copy') copyFrom(btn);
     if (action === 'print') window.print();
     if (action === 'share' && navigator.share) navigator.share({ text: btn.getAttribute('data-share-text') || '' });
   });
